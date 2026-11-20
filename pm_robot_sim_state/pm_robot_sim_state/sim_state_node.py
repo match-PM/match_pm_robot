@@ -3,8 +3,9 @@ Save and restore complete states of the Unity-simulated PM robot.
 
 Services (only started by pm_robot_unity_HW.launch.py):
 
-    ~/save_robot_state  pm_msgs/srv/SaveRobotState
-    ~/load_robot_state  pm_msgs/srv/LoadRobotState
+    ~/save_robot_state    pm_msgs/srv/SaveRobotState
+    ~/load_robot_state    pm_msgs/srv/LoadRobotState
+    ~/get_robot_snapshot  pm_msgs/srv/GetRobotSnapshot (same data, no file)
 
 A load first checks the configuration saved in the file against the
 configuration the robot was launched with. On a mismatch the saved
@@ -43,6 +44,7 @@ import yaml
 
 from pm_robot_sim_state.checks import (
     REAL_HARDWARE_PLUGINS, joint_deviations, simulated_hardware_problems)
+from pm_robot_sim_state.snapshot_message import to_snapshot_message
 from pm_robot_sim_state.state_file import (
     DEFAULT_STATE_DIRECTORY, StateFileError, build_document, read_document,
     resolve_state_path, select_configuration, write_document)
@@ -139,6 +141,9 @@ class SimStateNode(Node):
         self.create_service(
             pm_srv.LoadRobotState, '~/load_robot_state', self._load_callback,
             callback_group=service_group)
+        self.create_service(
+            pm_srv.GetRobotSnapshot, '~/get_robot_snapshot', self._snapshot_callback,
+            callback_group=service_group)
 
         self.get_logger().info(
             f"Robot state services ready; states are stored in "
@@ -179,6 +184,21 @@ class SimStateNode(Node):
             self.get_logger().error(response.message)
         return response
 
+    def _snapshot_callback(self, request, response):
+        try:
+            configuration, robot_state, missing = self._collect()
+            response.snapshot = to_snapshot_message(configuration, robot_state)
+            response.missing_sections = list(missing)
+            response.missing_reasons = list(missing.values())
+            response.success = True
+            response.message = self._summary(
+                'Read the robot state', robot_state, missing, 'Not read')
+        except (StateServiceError, StateFileError) as error:
+            response.success = False
+            response.message = f'Robot state not read: {error}'
+            self.get_logger().error(response.message)
+        return response
+
     def _load_callback(self, request, response):
         try:
             restart_required, message = self._load(request)
@@ -203,6 +223,29 @@ class SimStateNode(Node):
         if path.exists() and not request.overwrite:
             raise StateFileError(
                 f"'{path}' already exists. Set overwrite to replace it.")
+        configuration, robot_state, missing = self._collect()
+        document = build_document(
+            configuration=configuration,
+            robot_state=robot_state,
+            description=request.description,
+            created=datetime.now().isoformat(timespec='seconds'),
+        )
+        write_document(path, document, request.overwrite)
+        return path, self._summary(f"Saved the robot state to '{path}'", robot_state, missing)
+
+    @staticmethod
+    def _summary(prefix, robot_state, missing, missing_label='Not saved'):
+        message = (
+            f"{prefix} ({len(robot_state['unity_joints'])} joints"
+            f"{', SmarPod' if 'smarpod' in robot_state else ''}).")
+        if missing:
+            message += f' {missing_label}: ' + '; '.join(
+                f'{section} ({reason})' for section, reason in missing.items()) + '.'
+        return message
+
+    def _collect(self):
+        """Read configuration and robot state; optional sections that fail are
+        returned in ``missing`` as ``{section: reason}``."""
         self._ensure_simulation()
 
         configuration_message = self._wait_for_configuration()
@@ -231,7 +274,7 @@ class SimStateNode(Node):
             'joint_states': self._fresh_joint_states(),
         }
 
-        notes = []
+        missing = {}
         if unity.has_smarpod:
             controllers = self._list_controllers()
             virtual = controllers.get(SMARPOD_VIRTUAL_CONTROLLER)
@@ -249,23 +292,8 @@ class SimStateNode(Node):
             try:
                 robot_state[section] = reader()
             except StateServiceError as error:
-                notes.append(f'{section} not saved ({error})')
-
-        document = build_document(
-            configuration=configuration,
-            robot_state=robot_state,
-            description=request.description,
-            created=datetime.now().isoformat(timespec='seconds'),
-        )
-        write_document(path, document, request.overwrite)
-
-        message = (
-            f"Saved the robot state to '{path}' "
-            f"({len(robot_state['unity_joints'])} joints"
-            f"{', SmarPod' if 'smarpod' in robot_state else ''}).")
-        if notes:
-            message += ' Not saved: ' + '; '.join(notes) + '.'
-        return path, message
+                missing[section] = str(error)
+        return configuration, robot_state, missing
 
     def _read_pneumatics(self):
         values = {}

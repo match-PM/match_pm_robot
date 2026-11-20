@@ -1,0 +1,11 @@
+# Read the current state of the Unity-simulated PM robot without writing a
+# file. Same content as SaveRobotState writes.
+# Provided by pm_robot_sim_state; available only with the Unity simulation.
+---
+bool success
+string message
+RobotSnapshot snapshot
+# Optional sections that could not be read (pneumatics, nozzles, lights, uv)
+# and, at the same index, why.
+string[] missing_sections
+string[] missing_reasons

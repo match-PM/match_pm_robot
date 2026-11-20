@@ -81,6 +81,7 @@ rosidl_generate_interfaces(
   "srv/CheckPmRobotConfiguration.srv"
   "srv/SetPmRobotConfiguration.srv"
   "srv/SaveRobotState.srv"
+  "srv/GetRobotSnapshot.srv"
   "srv/LoadRobotState.srv"
   "srv/GetSimRobotState.srv"
   "srv/SetSimRobotState.srv"
