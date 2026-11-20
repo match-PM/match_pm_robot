@@ -33,6 +33,7 @@ rosidl_generate_interfaces(
   "msg/UvCuringSpotProperty.msg"
   "msg/PmRobotConfiguration.msg"
   "msg/LaserMeasurement.msg"
+  "msg/RobotSnapshot.msg"
 
   "srv/ForceSensingMove.srv"
   "srv/DispenseAtPoints.srv"
