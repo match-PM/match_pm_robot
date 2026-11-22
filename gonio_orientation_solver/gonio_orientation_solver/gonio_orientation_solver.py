@@ -14,6 +14,8 @@ from typing import Union
 from scipy.spatial.transform import Rotation as R
 from pm_moveit_interfaces.srv import GetGonioSolution
 from scipy.optimize import least_squares
+from gonio_orientation_solver.solution import (
+    GONIO_CHAINS, TOOLCHANGER, Z_AXIS, quaternion_matrix, solve_gonio)
 
 # def rotation_matrix_to_quaternion(Rot_mat)-> sp.Matrix:
 #     r = R.from_matrix(Rot_mat)
@@ -220,197 +222,43 @@ class GonioOrientationSolver(Node):
     #     return response
     
     def calculate_gonio_right(self, request: GetGonioSolution.Request, response: GetGonioSolution.Response):
-        q1, q2, q3 = sp.symbols('q1 q2 q3')
-        try:
-            # Get transformations
-            transform_gonio_right = get_transform_for_frame_in_world('Gonio_Right_Stage_1_Bottom', self.tf_buffer, self.get_logger())
-            gonio_right_endeffector = get_transform_for_frame(request.gonio_endeffector, 'Gonio_Right_Chuck_Origin', self.tf_buffer, self.get_logger())
-
-            gonio_right_endeffector_matrix = get_rotation_matrix_from_tf(gonio_right_endeffector)
-            transform_gonio_right_matrix = get_rotation_matrix_from_tf(transform_gonio_right)
-
-            # Joint transformations (Euler angles)
-            #joint_transform_sym = get_euler_rotation_matrix(0, q2, -q3)
-            joint_transform_sym = get_euler_rotation_matrix(0, -q2, q3)     # changed 26.08.25
-            #joint_transform_sym = get_euler_rotation_matrix(0, -q3, q2)
-
-            final_gonio_equation = transform_gonio_right_matrix * joint_transform_sym * gonio_right_endeffector_matrix
-
-            # Rotation Stage in World
-            transform_rotation_stage_world = get_transform_for_frame_in_world('Z_Axis', self.tf_buffer, self.get_logger())
-            transform_rotation_stage_world_matrix = get_rotation_matrix_from_tf(transform_rotation_stage_world)
-
-            transform_gripper_endeffector = get_transform_for_frame(request.gripper_endeffector, 't_axis_toolchanger', self.tf_buffer, self.get_logger())
-            transform_gripper_endeffector_matrix = get_rotation_matrix_from_tf(transform_gripper_endeffector)
-
-            # Gripper joint transformation
-            joint_transform_gripper = get_euler_rotation_matrix(q1, 0, 0)
-
-            final_gripper_equation = transform_rotation_stage_world_matrix * joint_transform_gripper * transform_gripper_endeffector_matrix
-
-            # Function to evaluate the difference between gonio and gripper equations
-            def equations(vars):
-                q1_val, q2_val, q3_val = vars
-
-                # Evaluate matrices numerically
-                eq_gonio = final_gonio_equation.subs({q1: q1_val, q2: q2_val, q3: q3_val}).evalf()
-                eq_gripper = final_gripper_equation.subs({q1: q1_val, q2: q2_val, q3: q3_val}).evalf()
-
-                # Compute the difference (should be zero when solved correctly)
-                eq_numeric = np.array(eq_gonio - eq_gripper).astype(np.float64)
-
-                # Debugging logs
-                #self.get_logger().info(f"Equation Matrix Evaluated: {eq_numeric}")
-
-                return eq_numeric.flatten()
-
-            # Try multiple initial guesses to avoid local minima (e.g. when T-axis is near ±180°)
-            initial_guesses = [
-                [0.0,       0.0,   0.0],
-                [np.pi,     0.0,   0.0],
-                [-np.pi,    0.0,   0.0],
-                [0.0,       0.05,  0.0],
-                [0.0,      -0.05,  0.0],
-                [np.pi,     0.05,  0.0],
-                [np.pi,    -0.05,  0.0],
-            ]
-
-            best_result = None
-            best_cost = np.inf
-            for guess in initial_guesses:
-                res = least_squares(equations, np.array(guess, dtype=np.float64), method='lm')
-                if res.success and res.cost < best_cost:
-                    best_cost = res.cost
-                    best_result = res
-
-            result = best_result
-
-            if result is not None and result.success:
-                q1_sol, q2_sol, q3_sol = result.x
-                self.get_logger().info(f"Best solution found with cost: {best_cost:.6e}")
-                response.joint_values = [float(q1_sol), float(q2_sol), float(q3_sol)]
-                response.joint_names = ['T_Axis_Joint', 'Gonio_Right_Stage_1_Joint', 'Gonio_Right_Stage_2_Joint']
-
-                response.success = True
-
-                self.get_logger().info(f"Solution T_Axis_Joint: {q1_sol}")
-                self.get_logger().info(f"Solution Gonio_Right_Stage_1_Joint: {q2_sol}")
-                self.get_logger().info(f"Solution Gonio_Right_Stage_2_Joint: {q3_sol}")
-            else:
-                self.get_logger().error("No solution found across all initial guesses!")
-                response.success = False
-                return response
-
-            # Substituting solutions to verify rotation matrix
-            final_gonio_equation = final_gonio_equation.subs({q1: q1_sol, q2: q2_sol, q3: q3_sol}).evalf()
-            #self.get_logger().info(f"Final Rotation Matrix Gonio: {str(final_gonio_equation)}")
-
-            # Convert to quaternion
-            final_gonio_quat = rotation_matrix_to_quaternion(final_gonio_equation)  
-            #self.get_logger().info(f"Final Rotation Quaternion Gonio: {str(final_gonio_quat)}")
-
-            final_gonio_euler = rotation_matrix_to_euler_angles(final_gonio_equation)
-            #self.get_logger().info(f"Final Rotation Euler Gonio: {str(final_gonio_euler)} (degrees)")
-
-        except ValueError as e:
-            self.get_logger().error(str(e))
-            response.success = False
-
-        return response
-
+        return self._calculate_gonio('right', request, response)
 
     def calculate_gonio_left(self, request: GetGonioSolution.Request, response: GetGonioSolution.Response):
-        q1, q2, q3 = sp.symbols('q1 q2 q3')
+        return self._calculate_gonio('left', request, response)
+
+    def _calculate_gonio(self, side: str, request: GetGonioSolution.Request,
+                         response: GetGonioSolution.Response):
+        """Read the rotations from TF and solve (see solution.solve_gonio)."""
+        chain = GONIO_CHAINS[side]
         try:
-            # Get transformations
-            transform_gonio_left = get_transform_for_frame_in_world('Gonio_Left_Base', self.tf_buffer, self.get_logger())
-            gonio_left_endeffector = get_transform_for_frame(request.gonio_endeffector, 'Gonio_Left_Chuck_Origin', self.tf_buffer, self.get_logger())
+            def rotation(frame, parent=None):
+                transform = (get_transform_for_frame_in_world(frame, self.tf_buffer, self.get_logger())
+                             if parent is None else
+                             get_transform_for_frame(frame, parent, self.tf_buffer, self.get_logger()))
+                q = transform.transform.rotation
+                return quaternion_matrix(q.x, q.y, q.z, q.w)
 
-            gonio_left_endeffector_matrix = get_rotation_matrix_from_tf(gonio_left_endeffector)
-            transform_gonio_left_matrix = get_rotation_matrix_from_tf(transform_gonio_left)
-
-            # Joint transformations (Euler angles)
-            #joint_transform_sym = get_euler_rotation_matrix(0, -q3, q2)
-            joint_transform_sym = get_euler_rotation_matrix(0, -q2, q3)
-
-            final_gonio_equation = transform_gonio_left_matrix * joint_transform_sym * gonio_left_endeffector_matrix
-
-            # Rotation Stage in World
-            transform_rotation_stage_world = get_transform_for_frame_in_world('Z_Axis', self.tf_buffer, self.get_logger())
-            transform_rotation_stage_world_matrix = get_rotation_matrix_from_tf(transform_rotation_stage_world)
-
-            transform_gripper_endeffector = get_transform_for_frame(request.gripper_endeffector, 't_axis_toolchanger', self.tf_buffer, self.get_logger())
-            transform_gripper_endeffector_matrix = get_rotation_matrix_from_tf(transform_gripper_endeffector)
-
-            # Gripper joint transformation
-            joint_transform_gripper = get_euler_rotation_matrix(q1, 0, 0)
-
-            final_gripper_equation = transform_rotation_stage_world_matrix * joint_transform_gripper * transform_gripper_endeffector_matrix
-
-            # Function to evaluate the difference between gonio and gripper equations
-            def equations(vars):
-                q1_val, q2_val, q3_val = vars
-
-                # Evaluate matrices numerically
-                eq_gonio = final_gonio_equation.subs({q1: q1_val, q2: q2_val, q3: q3_val}).evalf()
-                eq_gripper = final_gripper_equation.subs({q1: q1_val, q2: q2_val, q3: q3_val}).evalf()
-
-                # Compute the difference (should be zero when solved correctly)
-                eq_numeric = np.array(eq_gonio - eq_gripper).astype(np.float64)
-
-                # Debugging logs
-                #self.get_logger().info(f"Equation Matrix Evaluated: {eq_numeric}")
-
-                return eq_numeric.flatten()
-
-            # Try multiple initial guesses to avoid local minima (e.g. when T-axis is near ±180°)
-            initial_guesses = [
-                [0.0,       0.0,   0.0],
-                [np.pi,     0.0,   0.0],
-                [-np.pi,    0.0,   0.0],
-                [0.0,       0.05,  0.0],
-                [0.0,      -0.05,  0.0],
-                [np.pi,     0.05,  0.0],
-                [np.pi,    -0.05,  0.0],
-            ]
-
-            best_result = None
-            best_cost = np.inf
-            for guess in initial_guesses:
-                res = least_squares(equations, np.array(guess, dtype=np.float64), method='lm')
-                if res.success and res.cost < best_cost:
-                    best_cost = res.cost
-                    best_result = res
-
-            result = best_result
-
-            if result is not None and result.success:
-                q1_sol, q2_sol, q3_sol = result.x
-                self.get_logger().info(f"Best solution found with cost: {best_cost:.6e}")
-                response.joint_values = [float(q1_sol), float(q2_sol), float(q3_sol)]
-                response.joint_names = ['T_Axis_Joint', 'Gonio_Left_Stage_1_Joint', 'Gonio_Left_Stage_2_Joint']
-                response.success = True
-
-                self.get_logger().info(f"Solution T_Axis_Joint: {q1_sol}")
-                self.get_logger().info(f"Solution Gonio_Left_Stage_1_Joint: {q2_sol}")
-                self.get_logger().info(f"Solution Gonio_Left_Stage_2_Joint: {q3_sol}")
-            else:
-                self.get_logger().error("No solution found across all initial guesses!")
-                response.success = False
-                return response
-
-            # Substituting solutions to verify rotation matrix
-            final_gonio_equation = final_gonio_equation.subs({q1: q1_sol, q2: q2_sol, q3: q3_sol}).evalf()
-            #self.get_logger().info(f"Final Rotation Matrix Gonio: {str(final_gonio_equation)}")
-
-            # Convert to quaternion
-            final_gonio_quat = rotation_matrix_to_quaternion(final_gonio_equation)  
-            #self.get_logger().info(f"Final Rotation Quaternion Gonio: {str(final_gonio_quat)}")
-
+            solution = solve_gonio(rotation(chain.base),
+                                   rotation(request.gonio_endeffector, chain.chuck),
+                                   rotation(Z_AXIS),
+                                   rotation(request.gripper_endeffector, TOOLCHANGER))
         except Exception as e:
             self.get_logger().error(f"Error occurred: {str(e)}")
             response.success = False
+            return response
 
+        if not solution.success:
+            self.get_logger().error("No solution found across all initial guesses!")
+            response.success = False
+            return response
+
+        self.get_logger().info(f"Best solution found with cost: {solution.cost:.6e}")
+        response.joint_values = list(solution.values)
+        response.joint_names = list(chain.joint_names)
+        response.success = True
+        for name, value in zip(chain.joint_names, solution.values):
+            self.get_logger().info(f"Solution {name}: {value}")
         return response
 
     # def calculate_gonio_left(self, request:GetGonioSolution.Request, response: GetGonioSolution.Response):

@@ -477,6 +477,18 @@ def generate_launch_description():
     delayed_smarpod_controller = TimerAction(period=12.0, actions=[launch_smarpod_station_controller])
 
     # Define Launch Description
+    # Read-only robot snapshot for planning (pm_pddl capture); without Unity
+    # the node offers no save/load and never commands the robot.
+    robot_snapshot_node = Node(
+        package="pm_robot_sim_state",
+        executable="pm_robot_sim_state",
+        name="pm_robot_sim_state",
+        parameters=[
+            {"use_sim_time": sim_time, "use_unity": False}
+        ],
+        emulate_tty=True,
+    )
+
     ld = LaunchDescription()
 
     ld.add_action(robot_state_publisher_node)
@@ -518,6 +530,7 @@ def generate_launch_description():
     ld.add_action(primitive_skills_node)
     ld.add_action(adhesive_displayer)
     ld.add_action(confocal_sensors_launch)
+    ld.add_action(robot_snapshot_node)
     
     # if (str(mappings['with_Tool_MPG_10']) == 'true'):
     #     ld.add_action(launch_gonio_parallel_gripper_controller)

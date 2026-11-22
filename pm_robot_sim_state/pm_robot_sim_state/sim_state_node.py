@@ -1,11 +1,16 @@
 """
 Save and restore complete states of the Unity-simulated PM robot.
 
-Services (only started by pm_robot_unity_HW.launch.py):
+Services with the Unity simulation (pm_robot_unity_HW.launch.py):
 
     ~/save_robot_state    pm_msgs/srv/SaveRobotState
     ~/load_robot_state    pm_msgs/srv/LoadRobotState
     ~/get_robot_snapshot  pm_msgs/srv/GetRobotSnapshot (same data, no file)
+
+With use_unity:=false (real hardware) only ~/get_robot_snapshot is offered:
+it reads the configuration and /joint_states (and the optional device
+sections) and never commands the robot. The Unity joint copies, which exist
+only to restore a state in Unity, are reported as missing.
 
 A load first checks the configuration saved in the file against the
 configuration the robot was launched with. On a mismatch the saved
@@ -105,6 +110,8 @@ class SimStateNode(Node):
             'unity_restart_service', '/unity/restart_simulation').value
         self.unity_configure_service = self.declare_parameter(
             'unity_configure_service', '/configure_robot_node/configure_robot').value
+        # False on real hardware: read-only snapshot, no save/load.
+        self.use_unity = bool(self.declare_parameter('use_unity', True).value)
 
         self._client_group = ReentrantCallbackGroup()
         self._service_clients = {}
@@ -135,19 +142,24 @@ class SimStateNode(Node):
 
         # One save or load at a time.
         service_group = MutuallyExclusiveCallbackGroup()
-        self.create_service(
-            pm_srv.SaveRobotState, '~/save_robot_state', self._save_callback,
-            callback_group=service_group)
-        self.create_service(
-            pm_srv.LoadRobotState, '~/load_robot_state', self._load_callback,
-            callback_group=service_group)
+        if self.use_unity:
+            self.create_service(
+                pm_srv.SaveRobotState, '~/save_robot_state', self._save_callback,
+                callback_group=service_group)
+            self.create_service(
+                pm_srv.LoadRobotState, '~/load_robot_state', self._load_callback,
+                callback_group=service_group)
         self.create_service(
             pm_srv.GetRobotSnapshot, '~/get_robot_snapshot', self._snapshot_callback,
             callback_group=service_group)
 
-        self.get_logger().info(
-            f"Robot state services ready; states are stored in "
-            f"'{self.state_directory}'.")
+        if self.use_unity:
+            self.get_logger().info(
+                f"Robot state services ready; states are stored in "
+                f"'{self.state_directory}'.")
+        else:
+            self.get_logger().info(
+                'Robot snapshot service ready (without Unity: read-only, no save/load).')
 
     # ------------------------------------------------------------------
     # Subscriptions
@@ -236,7 +248,7 @@ class SimStateNode(Node):
     @staticmethod
     def _summary(prefix, robot_state, missing, missing_label='Not saved'):
         message = (
-            f"{prefix} ({len(robot_state['unity_joints'])} joints"
+            f"{prefix} ({len(robot_state['joint_states'])} joints"
             f"{', SmarPod' if 'smarpod' in robot_state else ''}).")
         if missing:
             message += f' {missing_label}: ' + '; '.join(
@@ -246,7 +258,8 @@ class SimStateNode(Node):
     def _collect(self):
         """Read configuration and robot state; optional sections that fail are
         returned in ``missing`` as ``{section: reason}``."""
-        self._ensure_simulation()
+        if self.use_unity:
+            self._ensure_simulation()
 
         configuration_message = self._wait_for_configuration()
         loaded = yaml.safe_load(configuration_message.config_yaml)
@@ -256,6 +269,13 @@ class SimStateNode(Node):
         if not configuration:
             raise StateServiceError(
                 'The loaded robot configuration has no with_*/use_* properties.')
+
+        missing = {}
+        if not self.use_unity:
+            # Real hardware: every joint, the SmarPod's included, is on /joint_states.
+            robot_state = {'unity_joints': {}, 'joint_states': self._fresh_joint_states()}
+            missing['unity_joints'] = 'not available without the Unity simulation (restore only)'
+            return configuration, robot_state, self._read_devices(robot_state, missing)
 
         unity = self._call(
             pm_srv.GetSimRobotState, self.unity_get_service,
@@ -274,7 +294,6 @@ class SimStateNode(Node):
             'joint_states': self._fresh_joint_states(),
         }
 
-        missing = {}
         if unity.has_smarpod:
             controllers = self._list_controllers()
             virtual = controllers.get(SMARPOD_VIRTUAL_CONTROLLER)
@@ -284,6 +303,10 @@ class SimStateNode(Node):
                 'virtual_pivot_active': virtual is not None and virtual.state == 'active',
             }
 
+        return configuration, robot_state, self._read_devices(robot_state, missing)
+
+    def _read_devices(self, robot_state, missing):
+        """Add the optional device sections; failed ones go to ``missing``."""
         for section, reader in (
                 ('pneumatics', self._read_pneumatics),
                 ('nozzles', self._read_nozzles),
@@ -293,7 +316,7 @@ class SimStateNode(Node):
                 robot_state[section] = reader()
             except StateServiceError as error:
                 missing[section] = str(error)
-        return configuration, robot_state, missing
+        return missing
 
     def _read_pneumatics(self):
         values = {}
