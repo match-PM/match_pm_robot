@@ -10,7 +10,8 @@ Services with the Unity simulation (pm_robot_unity_HW.launch.py):
 With use_unity:=false (real hardware) only ~/get_robot_snapshot is offered:
 it reads the configuration and /joint_states (and the optional device
 sections) and never commands the robot. The Unity joint copies, which exist
-only to restore a state in Unity, are reported as missing.
+only to restore a state in Unity, are reported as missing. With the Unity
+simulation, a snapshot request with ros_only reads the same way.
 
 A load first checks the configuration saved in the file against the
 configuration the robot was launched with. On a mismatch the saved
@@ -198,7 +199,7 @@ class SimStateNode(Node):
 
     def _snapshot_callback(self, request, response):
         try:
-            configuration, robot_state, missing = self._collect()
+            configuration, robot_state, missing = self._collect(ros_only=request.ros_only)
             response.snapshot = to_snapshot_message(configuration, robot_state)
             response.missing_sections = list(missing)
             response.missing_reasons = list(missing.values())
@@ -255,9 +256,10 @@ class SimStateNode(Node):
                 f'{section} ({reason})' for section, reason in missing.items()) + '.'
         return message
 
-    def _collect(self):
+    def _collect(self, ros_only=False):
         """Read configuration and robot state; optional sections that fail are
-        returned in ``missing`` as ``{section: reason}``."""
+        returned in ``missing`` as ``{section: reason}``. ``ros_only`` reads
+        no state from Unity (as on real hardware)."""
         if self.use_unity:
             self._ensure_simulation()
 
@@ -271,10 +273,12 @@ class SimStateNode(Node):
                 'The loaded robot configuration has no with_*/use_* properties.')
 
         missing = {}
-        if not self.use_unity:
-            # Real hardware: every joint, the SmarPod's included, is on /joint_states.
+        if not self.use_unity or ros_only:
+            # Every joint, the SmarPod's included, is on /joint_states.
             robot_state = {'unity_joints': {}, 'joint_states': self._fresh_joint_states()}
-            missing['unity_joints'] = 'not available without the Unity simulation (restore only)'
+            missing['unity_joints'] = (
+                'restore only; Unity was not asked' if self.use_unity else
+                'not available without the Unity simulation (restore only)')
             return configuration, robot_state, self._read_devices(robot_state, missing)
 
         unity = self._call(

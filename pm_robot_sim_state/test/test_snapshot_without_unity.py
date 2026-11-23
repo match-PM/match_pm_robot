@@ -48,3 +48,13 @@ def test_device_sections_are_kept_when_readable():
     _, robot_state, missing = real._collect()
     assert robot_state['nozzles'] == {'nozzle_a': 1} and 'nozzles' not in missing
     assert 'joints' in SimStateNode._summary('Read', robot_state, missing)
+
+
+def test_ros_only_snapshot_with_unity_never_calls_unity():
+    simulated = node()
+    simulated.use_unity = True
+    simulated._ensure_simulation = lambda: None  # only checks the setup, no Unity call
+    configuration, robot_state, missing = simulated._collect(ros_only=True)
+    assert configuration == CONFIGURATION and robot_state['joint_states'] == JOINTS
+    assert robot_state['unity_joints'] == {} and 'smarpod' not in robot_state
+    assert missing['unity_joints'] == 'restore only; Unity was not asked'

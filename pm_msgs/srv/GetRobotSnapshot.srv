@@ -1,6 +1,11 @@
 # Read the current state of the Unity-simulated PM robot without writing a
 # file. Same content as SaveRobotState writes.
 # Provided by pm_robot_sim_state; available only with the Unity simulation.
+
+# Read only ROS sources (configuration, /joint_states with the SmarPod joints,
+# device controllers) and never call Unity. unity_joints, which are needed
+# only to restore a state in Unity, are then reported as missing.
+bool ros_only
 ---
 bool success
 string message
