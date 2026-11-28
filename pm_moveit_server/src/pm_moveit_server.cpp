@@ -1601,13 +1601,20 @@ std::tuple<bool, std::vector<std::string>, std::vector<double>, std::string> ali
 
   RCLCPP_INFO(rclcpp::get_logger("pm_moveit"), "Target Endeffector Frame: %s", target_endeffector_frame.c_str());
 
+  // The other goniometer may carry the target frame: the solution aligns to
+  // the target frame's world orientation up to a rotation about z, which the
+  // T axis leaves open in any case. A target frame on the goniometer being
+  // aligned would move with it.
+  std::string other_gonio_parent;
   if (planning_group == "PM_Robot_Gonio_Right")
   {
     endeffector_frame_parent = "Gonio_Base_Right";
+    other_gonio_parent = "Gonio_Left_Base";
   }
   else if (planning_group == "PM_Robot_Gonio_Left")
   {
     endeffector_frame_parent = "Gonio_Left_Base";
+    other_gonio_parent = "Gonio_Base_Right";
   }
 
   bool endeffector_frame_valid = check_frame_is_in_chain(target_endeffector_frame, endeffector_frame_parent);
@@ -1621,14 +1628,17 @@ std::tuple<bool, std::vector<std::string>, std::vector<double>, std::string> ali
     return {false, joint_names, target_joint_values, msg};
   }
 
-  bool target_frame_valid = check_frame_is_in_chain(target_frame, "Z_Axis");
+  bool target_frame_valid = check_frame_is_in_chain(target_frame, "Z_Axis") ||
+                            (!other_gonio_parent.empty() &&
+                             check_frame_is_in_chain(target_frame, other_gonio_parent));
 
   if (!target_frame_valid)
   {
     RCLCPP_ERROR(rclcpp::get_logger("pm_moveit"), "Target frame not valid!");
     RCLCPP_ERROR(rclcpp::get_logger("pm_moveit"), "Target frame: %s", target_frame.c_str());
-    RCLCPP_ERROR(rclcpp::get_logger("pm_moveit"), "Target frame parent: Z_Axis");
-    msg = "Target frame not valid! Target_alignment_frame has to be in chain of the gripper. Usually: PM_Robot_Tool_TCP";
+    RCLCPP_ERROR(rclcpp::get_logger("pm_moveit"), "Target frame parent: Z_Axis or %s", other_gonio_parent.c_str());
+    msg = "Target frame not valid! Target_alignment_frame has to be in the chain of the gripper "
+          "(usually PM_Robot_Tool_TCP) or of the other goniometer (" + other_gonio_parent + ").";
     return {false, joint_names, target_joint_values, msg};
   }
 
