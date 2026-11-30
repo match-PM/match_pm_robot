@@ -1,3 +1,5 @@
+#include <algorithm>
+#include <cmath>
 #include <memory>
 #include <rclcpp/rclcpp.hpp>
 #include <thread>
@@ -7,6 +9,7 @@
 #include <moveit/robot_model_loader/robot_model_loader.h>
 #include <moveit/robot_model/robot_model.h>
 #include <moveit/robot_state/robot_state.h>
+#include <moveit/robot_state/conversions.h>
 #include <moveit/planning_scene_interface/planning_scene_interface.h>
 #include <ament_index_cpp/get_package_share_directory.hpp>
 #include "std_msgs/msg/string.hpp"
@@ -35,6 +38,7 @@
 #include <geometry_msgs/msg/pose.hpp>
 #include <chrono>
 #include <mutex>
+#include "pm_moveit_server/planning_diagnostics.hpp"
 
 Eigen::Affine3d poseMsgToAffine(const geometry_msgs::msg::Pose &pose_msg)
 {
@@ -148,6 +152,7 @@ std::shared_ptr<moveit::planning_interface::MoveGroupInterface> confocal_head_mo
 std::shared_ptr<moveit::planning_interface::MoveGroupInterface> smarpod_move_group;
 
 std::shared_ptr<rclcpp::Node> pm_moveit_server_node;
+std::unique_ptr<pm_moveit_server::PlanningDiagnostics> planning_diagnostics;
 std::shared_ptr<moveit_visual_tools::MoveItVisualTools> laser_grp_visual_tools;
 
 std::shared_ptr<rclcpp::Client<pm_moveit_interfaces::srv::GetGonioSolution>> get_gonio_right_solution_client;
@@ -863,59 +868,6 @@ geometry_msgs::msg::Quaternion add_rotation_offset_deg(const geometry_msgs::msg:
   return tf2::toMsg(result);
 }
 
-std::string check_collision_contacts(planning_scene::PlanningScene &ps, moveit::core::RobotState &state)
-{
-  collision_detection::CollisionRequest req;
-  req.contacts = true;
-  req.max_contacts = 10;
-  collision_detection::CollisionResult res;
-  ps.checkSelfCollision(req, res, state);
-
-  if (!res.collision)
-    return "";
-
-  std::string info;
-  for (const auto &contact : res.contacts)
-    info += " [" + contact.first.first + " <-> " + contact.first.second + "]";
-  return info;
-}
-
-std::string check_goal_collision_info(std::shared_ptr<moveit::planning_interface::MoveGroupInterface> move_group,
-                                      const std::vector<double> &joint_values)
-{
-  auto robot_model = PM_Robot_Model_Loader->getModel();
-  auto ps = std::make_shared<planning_scene::PlanningScene>(robot_model);
-
-  const moveit::core::JointModelGroup *jmg = robot_model->getJointModelGroup(move_group->getName());
-  if (!jmg)
-    return "";
-
-  std::string result;
-
-  // Check start state (current robot state)
-  moveit::core::RobotStatePtr start_state = move_group->getCurrentState();
-  if (start_state)
-  {
-    std::string contacts = check_collision_contacts(*ps, *start_state);
-    if (!contacts.empty())
-      result += " Collisions between:" + contacts;
-  }
-
-  // Check goal state (target joint values, all other joints at current position)
-  if (start_state && joint_values.size() == jmg->getVariableCount())
-  {
-    moveit::core::RobotState goal_state(*start_state);
-    goal_state.setJointGroupPositions(jmg, joint_values);
-    goal_state.update();
-
-    std::string contacts = check_collision_contacts(*ps, goal_state);
-    if (!contacts.empty())
-      result += " Collisions between:" + contacts;
-  }
-
-  return result;
-}
-
 std::tuple<bool, std::string> set_move_group(std::shared_ptr<moveit::planning_interface::MoveGroupInterface> move_group,
                                              std::vector<double> target_joint_values,
                                              bool execute_movement)
@@ -925,19 +877,32 @@ std::tuple<bool, std::string> set_move_group(std::shared_ptr<moveit::planning_in
 
   bool success_calculate_plan = false;
   move_group->setPlanningTime(1); // before 20
-  move_group->setStartStateToCurrentState();
+  const auto planning_start = move_group->getCurrentState(1.0);
+  if (planning_start)
+  {
+    // Pin joint positions for diagnostics without replacing the scene's attached bodies.
+    moveit_msgs::msg::RobotState start_message;
+    moveit::core::robotStateToRobotStateMsg(*planning_start, start_message, false);
+    start_message.is_diff = true;
+    move_group->setStartState(start_message);
+  }
+  else
+    move_group->setStartStateToCurrentState();
 
   move_group->setGoalJointTolerance(1e-9);
 
   move_group->setJointValueTarget(target_joint_values);
   move_group->setNumPlanningAttempts(100); // before 100
   move_group->setReplanAttempts(1000);     // before 10000
-  success_calculate_plan = (move_group->plan(*plan) == moveit::core::MoveItErrorCode::SUCCESS);
+  const auto planning_result = move_group->plan(*plan);
+  success_calculate_plan = (planning_result == moveit::core::MoveItErrorCode::SUCCESS);
   if (!success_calculate_plan)
   {
-    std::string col_info = check_goal_collision_info(move_group, target_joint_values);
-    RCLCPP_ERROR(rclcpp::get_logger("pm_moveit"), "Planing failed!%s", col_info.c_str());
-    return std::make_tuple(false, "Planing failed!" + col_info);
+    const auto message = planning_diagnostics->describeFailure(
+        planning_result, move_group->getRobotModel(), move_group->getName(),
+        planning_start, &target_joint_values);
+    RCLCPP_ERROR(rclcpp::get_logger("pm_moveit"), "%s", message.c_str());
+    return std::make_tuple(false, message);
   }
   end_plan_time = std::chrono::high_resolution_clock::now();
 
@@ -973,18 +938,31 @@ std::tuple<bool, std::string> set_move_group_orientation(std::shared_ptr<moveit:
 {
   bool success_calculate_plan = false;
   move_group->setPlanningTime(1); // before 20
-  move_group->setStartStateToCurrentState();
+  const auto planning_start = move_group->getCurrentState(1.0);
+  if (planning_start)
+  {
+    // Pin joint positions for diagnostics without replacing the scene's attached bodies.
+    moveit_msgs::msg::RobotState start_message;
+    moveit::core::robotStateToRobotStateMsg(*planning_start, start_message, false);
+    start_message.is_diff = true;
+    move_group->setStartState(start_message);
+  }
+  else
+    move_group->setStartStateToCurrentState();
 
   move_group->setGoalJointTolerance(1e-9);
 
   move_group->setOrientationTarget(x, y, z, w);
   move_group->setNumPlanningAttempts(10); // before 100
   move_group->setReplanAttempts(10);      // before 10000
-  success_calculate_plan = (move_group->plan(*plan) == moveit::core::MoveItErrorCode::SUCCESS);
+  const auto planning_result = move_group->plan(*plan);
+  success_calculate_plan = (planning_result == moveit::core::MoveItErrorCode::SUCCESS);
   if (!success_calculate_plan)
   {
-    RCLCPP_ERROR(rclcpp::get_logger("pm_moveit"), "Planing failed!");
-    return std::make_tuple(false, "Planing failed!");
+    const auto message = planning_diagnostics->describeFailure(
+        planning_result, move_group->getRobotModel(), move_group->getName(), planning_start);
+    RCLCPP_ERROR(rclcpp::get_logger("pm_moveit"), "%s", message.c_str());
+    return std::make_tuple(false, message);
   }
 
   // laser_grp_visual_tools->deleteAllMarkers();
@@ -1679,6 +1657,12 @@ std::tuple<bool, std::vector<std::string>, std::vector<double>, std::string> ali
     response = future.get();
   }
 
+  // Only return targets when angle calculation succeeded. Callers may use
+  // them to retract the head and retry if trajectory planning is blocked.
+  if (!response || !response->success || response->joint_names.size() != response->joint_values.size())
+  {
+    return {false, joint_names, {}, "Gonio angle solver failed or returned invalid joint targets."};
+  }
   // auto response = future.get();
   // log response
   RCLCPP_INFO(rclcpp::get_logger("pm_moveit"), "Response: %s", response->success ? "true" : "false");
@@ -1690,11 +1674,21 @@ std::tuple<bool, std::vector<std::string>, std::vector<double>, std::string> ali
   }
   end_plan_time = std::chrono::high_resolution_clock::now();
 
-  // bool move_success = false;
-  // target_joint_values.push_back(response->joint_values[1]);
-  // target_joint_values.push_back(response->joint_values[2]);
-  target_joint_values.push_back(response->joint_values[2]);
-  target_joint_values.push_back(response->joint_values[1]);
+  for (const auto &name : joint_names)
+  {
+    const auto entry = std::find(response->joint_names.begin(), response->joint_names.end(), name);
+    if (entry == response->joint_names.end() ||
+        std::count(response->joint_names.begin(), response->joint_names.end(), name) != 1)
+    {
+      return {false, joint_names, {}, "Gonio angle solver returned missing or duplicate joint: " + name};
+    }
+    const auto value = response->joint_values[std::distance(response->joint_names.begin(), entry)];
+    if (!std::isfinite(value))
+    {
+      return {false, joint_names, {}, "Gonio angle solver returned a nonfinite joint target: " + name};
+    }
+    target_joint_values.push_back(value);
+  }
   start_execute_time = std::chrono::high_resolution_clock::now();
   auto [move_success, move_msg] = set_move_group(move_group, target_joint_values, execute_movement);
 
@@ -2368,6 +2362,8 @@ int main(int argc, char **argv)
   pm_moveit_server_node = std::make_shared<rclcpp::Node>(
       "pm_moveit_server",
       rclcpp::NodeOptions().automatically_declare_parameters_from_overrides(true));
+
+  planning_diagnostics = std::make_unique<pm_moveit_server::PlanningDiagnostics>(pm_moveit_server_node);
 
   use_trajectory_planning = true;
   auto callback_group_re = pm_moveit_server_node->create_callback_group(rclcpp::CallbackGroupType::Reentrant);

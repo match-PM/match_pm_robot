@@ -874,11 +874,11 @@ PMSystem::read(const rclcpp::Time &time, const rclcpp::Duration &period)
     read_counter++;
     if (duration_ms.count() >= 20 || read_counter >= 100)
     {
-        RCLCPP_WARN(
-            logger,
-            "PMSystem::read() took %lld ms total",
-            static_cast<long long>(duration_ms.count())
-        );
+        // RCLCPP_WARN(
+        //     logger,
+        //     "PMSystem::read() took %lld ms total",
+        //     static_cast<long long>(duration_ms.count())
+        // );
         read_counter = 0;
     }
 
@@ -935,11 +935,11 @@ PMSystem::write(const rclcpp::Time &time, const rclcpp::Duration &period)
     write_counter++;
     if (duration_ms.count() >= 20 || write_counter >= 100)
     {
-        RCLCPP_WARN(
-            logger,
-            "PMSystem::write() took %lld ms total",
-            static_cast<long long>(duration_ms.count())
-        );
+        // RCLCPP_WARN(
+        //     logger,
+        //     "PMSystem::write() took %lld ms total",
+        //     static_cast<long long>(duration_ms.count())
+        // );
         write_counter = 0;
     }
 

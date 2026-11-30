@@ -40,7 +40,11 @@ include_directories(
   include
 )
 
+add_library(planning_diagnostics STATIC src/planning_diagnostics.cpp)
+ament_target_dependencies(planning_diagnostics rclcpp moveit_core moveit_msgs)
+
 add_executable(pm_moveit_server src/pm_moveit_server.cpp)
+target_link_libraries(pm_moveit_server planning_diagnostics)
 
 ament_target_dependencies(pm_moveit_server
   rclcpp 
@@ -72,6 +76,10 @@ install(DIRECTORY
 )
 
 if(BUILD_TESTING)
+  find_package(ament_cmake_gtest REQUIRED)
+  ament_add_gtest(test_planning_diagnostics test/test_planning_diagnostics.cpp)
+  target_link_libraries(test_planning_diagnostics planning_diagnostics)
+  ament_target_dependencies(test_planning_diagnostics rclcpp moveit_core moveit_msgs)
   find_package(ament_lint_auto REQUIRED)
   # the following line skips the linter which checks for copyrights
   # comment the line when a copyright and license is added to all source files
