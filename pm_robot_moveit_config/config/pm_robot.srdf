@@ -2,6 +2,8 @@
 <robot xmlns:xacro="https://ros.org/wiki/xacro" name="pm_robot">
     <xacro:arg name="launch_mode" default="sim_HW" />
     <xacro:arg name="hardware" default="unity" />
+    <!-- Another bringup configuration file instead of the active one (e.g. a model with another tool for planning); empty: the active file. -->
+    <xacro:arg name="bringup_config_file" default="" />
     <xacro:property name="launch_mode" value="$(arg launch_mode)" />
     <xacro:property name="hardware" value="$(arg hardware)" />
 
@@ -15,7 +17,7 @@
         <xacro:property name="pm_robot_bringup_config_file" value="${path_dict['pm_robot_bringup_config_file_path'].replace('$HOME', '$(env HOME)')}" />
     </xacro:if>
 
-    <xacro:property name="current_pm_robot_bringup_config" value="${xacro.load_yaml(pm_robot_bringup_config_file)}" />
+    <xacro:property name="current_pm_robot_bringup_config" value="${xacro.load_yaml('$(arg bringup_config_file)' or pm_robot_bringup_config_file)}" />
     
     <group name="PM_Robot_Tool_TCP">
         <chain base_link="pm_robot_base_link" tip_link="PM_Robot_Tool_TCP" />

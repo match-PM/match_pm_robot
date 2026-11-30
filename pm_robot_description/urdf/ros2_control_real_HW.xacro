@@ -17,7 +17,7 @@
 
         </xacro:if>
 
-        <xacro:property name="current_pm_robot_bringup_config" value="${xacro.load_yaml(pm_robot_bringup_config_file)}"/>
+        <xacro:property name="current_pm_robot_bringup_config" value="${xacro.load_yaml('$(arg bringup_config_file)' or pm_robot_bringup_config_file)}"/>
 
         <ros2_control name="PMSystem" type="system">
             <hardware>

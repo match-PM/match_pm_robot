@@ -29,7 +29,7 @@
 
     </xacro:if>
 
-    <xacro:property name="current_pm_robot_bringup_config" value="${xacro.load_yaml(pm_robot_bringup_config_file)}"/>
+    <xacro:property name="current_pm_robot_bringup_config" value="${xacro.load_yaml('$(arg bringup_config_file)' or pm_robot_bringup_config_file)}"/>
     <!-- Real SmarPod is a separate hardware component from PMSystem. With hardware=='unity'
          the component is the Unity simulation of the SmarPod instead of the device. -->
     <xacro:if value="${launch_mode == 'real_HW'}">

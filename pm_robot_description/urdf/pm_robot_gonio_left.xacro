@@ -30,7 +30,7 @@
 
     </xacro:if>
 
-    <xacro:property name="current_pm_robot_bringup_config" value="${xacro.load_yaml(pm_robot_bringup_config_file)}"/>
+    <xacro:property name="current_pm_robot_bringup_config" value="${xacro.load_yaml('$(arg bringup_config_file)' or pm_robot_bringup_config_file)}"/>
     <xacro:property name="current_gonio_left_chuck" value="${current_pm_robot_bringup_config['pm_robot_gonio_left']['use_chuck']}"/>
     <xacro:property name="calibration_dict" value="${xacro.load_yaml(pm_robot_joint_calibraion_file)}"/>
 
