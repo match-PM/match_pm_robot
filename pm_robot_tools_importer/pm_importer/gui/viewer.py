@@ -24,8 +24,10 @@ class Viewer(QtWidgets.QWidget):
         self.show_context = QtWidgets.QCheckBox("Surroundings")
         self.show_context.setChecked(True)
         self.transparent = QtWidgets.QCheckBox("Transparent")
+        self.collision = QtWidgets.QCheckBox("Collision")
+        self.collision.setToolTip("Show the collision meshes instead of the visual meshes")
         reset = QtWidgets.QPushButton("Reset view")
-        for box in (self.show_frames, self.show_context, self.transparent):
+        for box in (self.show_frames, self.show_context, self.transparent, self.collision):
             box.toggled.connect(lambda _=None: self.redraw(reset_camera=False))
         reset.clicked.connect(self.reset_camera)
 
@@ -34,7 +36,7 @@ class Viewer(QtWidgets.QWidget):
         self.status.setTextInteractionFlags(QtCore.Qt.TextInteractionFlag.TextSelectableByMouse)
 
         bar = QtWidgets.QHBoxLayout()
-        for widget in (self.show_frames, self.show_context, self.transparent):
+        for widget in (self.show_frames, self.show_context, self.transparent, self.collision):
             bar.addWidget(widget)
         bar.addStretch(1)
         bar.addWidget(reset)
@@ -84,7 +86,8 @@ class Viewer(QtWidgets.QWidget):
             self.plotter.render()
             return
         messages = render_scene(self.plotter, scene, self.show_frames.isChecked(),
-                                self.show_context.isChecked(), self.transparent.isChecked())
+                                self.show_context.isChecked(), self.transparent.isChecked(),
+                                self.collision.isChecked())
         self.status.setText("<br>".join(messages))
         if reset_camera:
             self.reset_camera()

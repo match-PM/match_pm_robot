@@ -32,14 +32,16 @@ CACHE = MeshCache()
 
 
 def render_scene(plotter: pv.BasePlotter, scene: Scene, show_frames: bool = True, show_context: bool = True,
-                 transparent: bool = False) -> list[str]:
-    """Adds the scene's actors to ``plotter`` and returns messages for the user."""
+                 transparent: bool = False, collision: bool = False) -> list[str]:
+    """Adds the scene's actors to ``plotter`` and returns messages for the user.
+    ``collision`` shows the collision meshes instead of the visual ones."""
     messages: list[str] = []
     if scene.error:
         messages.append(f"<b style='color:#c00'>{scene.error}</b>")
+    kind = "collision" if collision else "visual"
     sizes: list[float] = []
     for mesh in scene.meshes:
-        if mesh.role == "context" and not show_context:
+        if mesh.kind != kind or (mesh.role == "context" and not show_context):
             continue
         try:
             poly = CACHE.get(mesh.path).transform(mesh.transform, inplace=False)
@@ -53,7 +55,8 @@ def render_scene(plotter: pv.BasePlotter, scene: Scene, show_frames: bool = True
         else:
             color = tuple(0.55 + 0.35 * c for c in mesh.rgba[:3])
             opacity = 0.3 if transparent else min(scene.context_opacity, mesh.rgba[3])
-        plotter.add_mesh(poly, color=color, opacity=opacity, specular=0.2)
+        plotter.add_mesh(poly, color=color, opacity=opacity, specular=0.2, show_edges=collision,
+                         edge_color="#333333" if collision else None)
         box = np.array(poly.bounds).reshape(3, 2)
         sizes.append(float(np.linalg.norm(box[:, 1] - box[:, 0])))
 
@@ -67,12 +70,18 @@ def render_scene(plotter: pv.BasePlotter, scene: Scene, show_frames: bool = True
                 _draw_frame(plotter, frame.name, frame.transform, length)
 
     overlay = scene.title or ""
+    if collision:
+        overlay += "  [collision geometry]"
+        shown = {m.link for m in scene.meshes if m.kind == "collision"}
+        missing = sorted({m.link for m in scene.meshes if m.kind == "visual" and m.role != "context"} - shown)
+        if missing:
+            messages.append("No collision geometry: " + ", ".join(missing))
     if scene.root:
         overlay += f"\nReference frame: {scene.root}"
     if overlay.strip():
         plotter.add_text(overlay.strip(), position="upper_left", font_size=10, color="black", name="scene_title")
 
-    if any(m.preview for m in scene.meshes):
+    if any(m.preview and m.kind == kind for m in scene.meshes):
         messages.insert(0, "<i>Preview of the new component (not imported yet)</i>")
     messages.extend(scene.warnings)
     return messages

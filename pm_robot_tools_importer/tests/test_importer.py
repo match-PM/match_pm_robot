@@ -70,6 +70,18 @@ def test_preview_before_import(repo_copy, stl_factory):
     assert not (C.vacuum_mesh_dir(repo_copy) / spec.name).exists()
 
 
+def test_preview_separate_collision_mesh(repo_copy, stl_factory):
+    spec = _vacuum_spec(stl_factory)
+    spec.tip.mesh.collision = stl_factory("Test_Tip_collision.STL", size=(0.005, 0.005, 0.01))
+    cs = ComponentImporter(repo_copy).plan_vacuum_tool(spec)
+    scene = SceneBuilder(repo_copy).build(C.VACUUM_VIEW, lambda b: C.select_vacuum(b, spec.name, "Tip_Test"),
+                                          changeset=cs)
+    selected = [m for m in scene.meshes if m.role != "context"]
+    assert {m.path.name for m in selected if m.kind == "visual"} == {"Test_Holder.STL", "Test_Tip.STL"}
+    assert {m.path.name for m in selected if m.kind == "collision"} == {"Test_Holder.STL",
+                                                                         "Test_Tip_collision.STL"}
+
+
 def test_tip_for_existing_tool(repo_copy, stl_factory):
     importer = ComponentImporter(repo_copy)
     tool = next(t for t in Catalog(repo_copy).vacuum_tools() if t.in_config and t.in_bringup)

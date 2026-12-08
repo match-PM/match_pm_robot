@@ -32,6 +32,7 @@ class SceneMesh:
     rgba: tuple[float, float, float, float]
     role: str                   # 'highlight', 'secondary' or 'context'
     preview: bool = False       # mesh comes from a file that is not imported yet
+    kind: str = "visual"        # 'visual' or 'collision'
 
 
 @dataclass
@@ -112,19 +113,22 @@ class SceneBuilder:
                 continue
             role = ("highlight" if name in view.highlight else
                     "secondary" if name in view.secondary else "context")
-            for visual in model.links[name].visuals:
-                if visual.mesh is None:
-                    continue
-                path, scale, preview = visual.mesh, np.array(visual.scale, dtype=float), False
-                source = virtual.get(path.resolve())
-                if source is not None:
-                    path, preview = source.src, True
-                    scale = scale * source.scale
-                if not path.is_file():
-                    scene.warnings.append(f"Mesh of '{name}' not found: {path}")
-                    continue
-                tf = link_tf @ visual.origin @ np.diag([*scale, 1.0])
-                scene.meshes.append(SceneMesh(name, path, tf, visual.rgba, role, preview))
+            link = model.links[name]
+            for kind, geometries in (("visual", link.visuals), ("collision", link.collisions)):
+                for geometry in geometries:
+                    if geometry.mesh is None:
+                        continue
+                    path, scale, preview = geometry.mesh, np.array(geometry.scale, dtype=float), False
+                    source = virtual.get(path.resolve())
+                    if source is not None:
+                        path, preview = source.src, True
+                        scale = scale * source.scale
+                    if not path.is_file():
+                        what = "Mesh" if kind == "visual" else "Collision mesh"
+                        scene.warnings.append(f"{what} of '{name}' not found: {path}")
+                        continue
+                    tf = link_tf @ geometry.origin @ np.diag([*scale, 1.0])
+                    scene.meshes.append(SceneMesh(name, path, tf, geometry.rgba, role, preview, kind))
 
         for frame in view.frames:
             if model.has_link(frame):
@@ -132,6 +136,6 @@ class SceneBuilder:
                     scene.frames.append(SceneFrame(frame, model.transform(view.root, frame)))
                 except KeyError:
                     pass
-        if not any(m.role != "context" for m in scene.meshes) and view.highlight:
+        if not any(m.role != "context" and m.kind == "visual" for m in scene.meshes) and view.highlight:
             scene.warnings.append("The selected component has no mesh in this configuration")
         return scene

@@ -59,6 +59,7 @@ class Visual:
 class Link:
     name: str
     visuals: list[Visual] = field(default_factory=list)
+    collisions: list[Visual] = field(default_factory=list)  # same structure; rgba taken from the visual
 
 
 @dataclass
@@ -85,6 +86,34 @@ def resolve_mesh_uri(uri: str, package_paths: dict[str, Path]) -> Path:
     return Path(uri)
 
 
+def _geometries(lel: ET.Element, tag: str, materials: dict, package_paths: dict[str, Path],
+                default_rgba: tuple[float, float, float, float] = DEFAULT_RGBA) -> list[Visual]:
+    """<visual> or <collision> elements of a link."""
+    result = []
+    for vel in lel.findall(tag):
+        geom = vel.find("geometry")
+        if geom is None:
+            continue
+        mat_el = vel.find("material")
+        mat_name = mat_el.get("name") if mat_el is not None else None
+        rgba = default_rgba
+        if mat_el is not None:
+            color = mat_el.find("color")
+            if color is not None and color.get("rgba"):
+                rgba = _floats(color.get("rgba"), 4)
+            elif mat_name in materials:
+                rgba = materials[mat_name]
+        mesh_el = geom.find("mesh")
+        if mesh_el is not None:
+            scale = _floats(mesh_el.get("scale"), 3, 1.0)
+            result.append(Visual(resolve_mesh_uri(mesh_el.get("filename"), package_paths),
+                                 _origin(vel.find("origin")), scale, rgba, mat_name))
+        else:
+            prim = next((c.tag for c in geom), None)
+            result.append(Visual(None, _origin(vel.find("origin")), (1, 1, 1), rgba, mat_name, prim))
+    return result
+
+
 class UrdfModel:
     def __init__(self, robot: ET.Element, package_paths: dict[str, Path]):
         self.links: dict[str, Link] = {}
@@ -100,27 +129,9 @@ class UrdfModel:
 
         for lel in robot.findall("link"):
             link = Link(lel.get("name"))
-            for vel in lel.findall("visual"):
-                geom = vel.find("geometry")
-                if geom is None:
-                    continue
-                mat_el = vel.find("material")
-                mat_name = mat_el.get("name") if mat_el is not None else None
-                rgba = DEFAULT_RGBA
-                if mat_el is not None:
-                    color = mat_el.find("color")
-                    if color is not None and color.get("rgba"):
-                        rgba = _floats(color.get("rgba"), 4)
-                    elif mat_name in materials:
-                        rgba = materials[mat_name]
-                mesh_el = geom.find("mesh")
-                if mesh_el is not None:
-                    scale = _floats(mesh_el.get("scale"), 3, 1.0)
-                    link.visuals.append(Visual(resolve_mesh_uri(mesh_el.get("filename"), package_paths),
-                                               _origin(vel.find("origin")), scale, rgba, mat_name))
-                else:
-                    prim = next((c.tag for c in geom), None)
-                    link.visuals.append(Visual(None, _origin(vel.find("origin")), (1, 1, 1), rgba, mat_name, prim))
+            link.visuals = _geometries(lel, "visual", materials, package_paths)
+            link_rgba = link.visuals[0].rgba if link.visuals else DEFAULT_RGBA
+            link.collisions = _geometries(lel, "collision", materials, package_paths, link_rgba)
             # Links can be defined twice by xacro (last one wins like in robot_state_publisher)
             self.links[link.name] = link
 
