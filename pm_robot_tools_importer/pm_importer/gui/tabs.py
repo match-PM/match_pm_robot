@@ -154,7 +154,8 @@ class CategoryTab(QtWidgets.QWidget):
         self._buttons = []
         for label, callback, needs_parent in mode.actions:
             button = QtWidgets.QPushButton(label)
-            button.clicked.connect(callback)
+            # clicked(bool) would otherwise be passed into the callback (e.g. as its default argument)
+            button.clicked.connect(lambda _checked=False, cb=callback: cb())
             self.action_box.addWidget(button)
             self._buttons.append((button, needs_parent))
 

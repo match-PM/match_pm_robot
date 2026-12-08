@@ -45,6 +45,55 @@ class NameEdit(QtWidgets.QLineEdit):
         return bool(NAME_RE.match(self.text()))
 
 
+def dropped_stl(event) -> str | None:
+    """Local path of the first .stl file in a drag/drop event, else None."""
+    mime = event.mimeData()
+    if not mime.hasUrls():
+        return None
+    for url in mime.urls():
+        path = url.toLocalFile()
+        if path and path.lower().endswith(".stl"):
+            return path
+    return None
+
+
+class StlLineEdit(QtWidgets.QLineEdit):
+    """Line edit that accepts an STL file dropped from the file explorer."""
+
+    fileDropped = QtCore.Signal(str)
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self.setAcceptDrops(True)
+
+    def dragEnterEvent(self, event):  # noqa: N802 - Qt API
+        if dropped_stl(event):
+            self.setStyleSheet("background:#e3f1e3; border:1px dashed #2a8a2a")
+            event.acceptProposedAction()
+        else:
+            event.ignore()
+
+    def dragMoveEvent(self, event):  # noqa: N802 - Qt API
+        if dropped_stl(event):
+            event.acceptProposedAction()
+        else:
+            event.ignore()
+
+    def dragLeaveEvent(self, event):  # noqa: N802 - Qt API
+        self.setStyleSheet("")
+        super().dragLeaveEvent(event)
+
+    def dropEvent(self, event):  # noqa: N802 - Qt API
+        self.setStyleSheet("")
+        path = dropped_stl(event)
+        if path:
+            event.acceptProposedAction()
+            self.setText(path)
+            self.fileDropped.emit(path)
+        else:
+            event.ignore()
+
+
 class StlPicker(QtWidgets.QWidget):
     """Visual STL, optional separate collision STL and mm -> m conversion."""
 
@@ -52,8 +101,10 @@ class StlPicker(QtWidgets.QWidget):
 
     def __init__(self, allow_collision: bool = True, parent=None):
         super().__init__(parent)
-        self.visual = QtWidgets.QLineEdit()
-        self.visual.setPlaceholderText("STL file (origin as required by the frame shown in the viewer)")
+        self.setAcceptDrops(True)  # dropping anywhere on the picker sets the visual STL
+        self.visual = StlLineEdit()
+        self.visual.setPlaceholderText("Drop an STL file here or click …")
+        self.visual.setToolTip("STL exported in the frame shown in the preview (see hint above)")
         browse = QtWidgets.QPushButton("…")
         browse.setFixedWidth(30)
         browse.clicked.connect(lambda: self._browse(self.visual))
@@ -62,7 +113,8 @@ class StlPicker(QtWidgets.QWidget):
         self.mm = QtWidgets.QCheckBox("STL is in mm - convert to m on import")
 
         self.use_collision = QtWidgets.QCheckBox("Separate collision STL")
-        self.collision = QtWidgets.QLineEdit()
+        self.collision = StlLineEdit()
+        self.collision.setPlaceholderText("Drop the collision STL here or click …")
         cbrowse = QtWidgets.QPushButton("…")
         cbrowse.setFixedWidth(30)
         cbrowse.clicked.connect(lambda: self._browse(self.collision))
@@ -89,8 +141,28 @@ class StlPicker(QtWidgets.QWidget):
         layout.addWidget(self._collision_row)
 
         self.visual.editingFinished.connect(self._on_visual_changed)
+        self.visual.fileDropped.connect(lambda path: self._remember_dir(path) or self._on_visual_changed())
         self.collision.editingFinished.connect(self.changed.emit)
+        self.collision.fileDropped.connect(lambda path: self._remember_dir(path) or self.changed.emit())
         self.mm.toggled.connect(lambda _: self.changed.emit())
+
+    # drops on the rest of the picker (info text, checkboxes) go to the visual STL
+    def dragEnterEvent(self, event):  # noqa: N802 - Qt API
+        if dropped_stl(event):
+            event.acceptProposedAction()
+        else:
+            event.ignore()
+
+    def dropEvent(self, event):  # noqa: N802 - Qt API
+        path = dropped_stl(event)
+        if path:
+            event.acceptProposedAction()
+            self._remember_dir(path)
+            self.set_path(path)
+
+    @staticmethod
+    def _remember_dir(path: str) -> None:
+        _LAST_DIR["path"] = str(Path(path).parent)
 
     def _browse(self, target: QtWidgets.QLineEdit) -> None:
         path, _ = QtWidgets.QFileDialog.getOpenFileName(self, "Select STL", _LAST_DIR["path"], "STL (*.stl *.STL)")
