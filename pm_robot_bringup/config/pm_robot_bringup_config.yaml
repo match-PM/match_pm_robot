@@ -87,6 +87,7 @@ pm_robot_tools:
       - Default_Jaw
       - Flat_Jaw
       - Sensing_Jaw
+      - Fiber_125um
       tool_name: SmarAct_Piezo_Gripper_flat
     unity_parent: RobotAxisT
     use_jaw_type: Sensing_Jaw
