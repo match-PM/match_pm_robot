@@ -151,6 +151,99 @@ def _verify(before: dict, new_text: str, path: list[str], expected: Any) -> None
         raise YamlEditError("Verification failed: the edit changed other entries of the file")
 
 
+# ------------------------------------------------------ text rename / replace
+_KEY_LINE_RE = re.compile(r"""^(\s*)(?:'([^']*)'|"([^"]*)"|([^\s:#'"][^:]*?))(\s*:)(.*)$""")
+
+
+def _key_of(line: str) -> str | None:
+    match = _KEY_LINE_RE.match(line)
+    if not match:
+        return None
+    return next(g for g in (match.group(2), match.group(3), match.group(4)) if g is not None).strip()
+
+
+def _indent(line: str) -> int:
+    return len(line) - len(line.lstrip(" "))
+
+
+def _content(line: str) -> bool:
+    stripped = line.strip()
+    return bool(stripped) and not stripped.startswith("#")
+
+
+def _locate(lines: list[str], path: list[str]) -> int:
+    """Index of the line holding the key at ``path`` (mapping keys only, any depth)."""
+    start, end, found = 0, len(lines), -1
+    for key in path:
+        child_indent, found = None, -1
+        for idx in range(start, end):
+            if not _content(lines[idx]):
+                continue
+            indent = _indent(lines[idx])
+            if child_indent is None:
+                child_indent = indent
+            if indent == child_indent and _key_of(lines[idx]) == key:
+                if found >= 0:
+                    raise YamlEditError(f"Key '{key}' occurs twice")
+                found = idx
+        if found < 0:
+            raise YamlEditError(f"Key '{'/'.join(path)}' not found in the file text")
+        block_end = end
+        for idx in range(found + 1, end):
+            if _content(lines[idx]) and _indent(lines[idx]) <= child_indent:
+                block_end = idx
+                break
+        start, end = found + 1, block_end
+    return found
+
+
+def _split_lines(text: str) -> tuple[list[str], str]:
+    return text.splitlines(), ("\n" if text.endswith("\n") else "")
+
+
+def rename_key(text: str, path: list[str], new_key: str) -> str:
+    """Rename the mapping key at ``path``; everything else stays byte-identical."""
+    before = _load(text)
+    parent = get_path(before, path[:-1]) if len(path) > 1 else before
+    if not isinstance(parent, dict) or path[-1] not in parent:
+        raise YamlEditError(f"Entry '{'/'.join(path)}' not found")
+    if new_key in parent:
+        raise YamlEditError(f"Entry '{'/'.join(path[:-1] + [new_key])}' already exists")
+    lines, tail = _split_lines(text)
+    idx = _locate(lines, path)
+    match = _KEY_LINE_RE.match(lines[idx])
+    lines[idx] = f"{match.group(1)}{new_key}{match.group(5)}{match.group(6)}"
+    new_text = "\n".join(lines) + tail
+
+    expected = copy.deepcopy(before)
+    holder = expected if len(path) == 1 else get_path(expected, path[:-1])
+    holder[new_key] = holder.pop(path[-1])
+    if _load(new_text) != expected:
+        raise YamlEditError("Verification failed: renaming changed other entries")
+    return new_text
+
+
+def set_scalar(text: str, path: list[str], value: str) -> str:
+    """Replace the (string) value at ``path``, keeping key spacing and a trailing comment."""
+    before = _load(text)
+    get_path(before, path)
+    lines, tail = _split_lines(text)
+    idx = _locate(lines, path)
+    match = _KEY_LINE_RE.match(lines[idx])
+    rest = match.group(6)
+    comment = re.search(r"\s+#[^\"']*$", rest)
+    prefix = lines[idx][:len(lines[idx]) - len(rest)]
+    lines[idx] = f'{prefix} "{value}"' + (comment.group(0) if comment else "")
+    new_text = "\n".join(lines) + tail
+
+    expected = copy.deepcopy(before)
+    holder = expected if len(path) == 1 else get_path(expected, path[:-1])
+    holder[path[-1]] = value
+    if _load(new_text) != expected:
+        raise YamlEditError("Verification failed: replacing the value changed other entries")
+    return new_text
+
+
 # ---------------------------------------------------------- ruamel round trip
 def _ruamel() -> YAML:
     y = YAML()

@@ -42,6 +42,8 @@ Consistency report* lists all such problems at once.
 
 Viewer colours: orange = selected component, blue = second part (tip, jaw 2, other chuck), grey =
 surroundings. The axes show the relevant frames (x red, y green, z blue).
+*Collision* shows the collision meshes instead of the visual ones, with their triangle edges. This is also
+available in the preview of the add dialogs, to check a separate collision STL before importing it.
 
 ## Adding a component
 
@@ -80,6 +82,22 @@ yourself, in both `match_pm_robot` and `smarpod_model`.
 After an import, regenerate `pm_robot_unity.urdf` and its manifest on a machine with ROS
 (`pm_robot_description/urdf/generate_unity_urdf.py`).
 
+## Renaming a component
+
+Select an entry (tool, tip, gripper, jaw set, chuck, dispense needle or confocal config) and click
+**Rename selected…**. The rename changes:
+
+- the key of the entry in its config file (the rest of the file stays byte-identical),
+- the entries in the lists and the matching `use_*` selection in the repository bringup file and,
+  if configured, in the real-hardware bringup file,
+- for tips and jaws, optionally the calibration file `CF_<old>.json` -> `CF_<new>.json` together with
+  `calibration_file_name`. This happens only if the entry follows that naming and no other entry uses the
+  same file; otherwise the file is kept.
+
+A tip or jaw set that is listed under several tools is renamed only for the selected tool.
+STL files keep their names. Before anything is written, the confirmation lists every other file that still
+mentions the old name (Unity URDF, launch files, code, docs), so you can check them yourself.
+
 ## Code structure
 
 ```
@@ -92,8 +110,10 @@ pm_importer/
     catalog.py             # available components + consistency checks
     scene.py               # meshes/frames of one view, optionally with a pending ChangeSet
     importer.py            # ComponentImporter.plan_*() -> ChangeSet
-    changeset.py           # copies/edits/new files; prepare, preview, apply with rollback
-    yaml_io.py             # text insertion (configs) and ruamel round-trip (bringup)
+    renamer.py             # ComponentRenamer.plan_rename(RenameTarget, new_name) -> ChangeSet
+    references.py          # where a name is still mentioned in the repositories
+    changeset.py           # copies/moves/edits/new files; prepare, preview, apply with rollback
+    yaml_io.py             # text insertion/key rename (configs) and ruamel round-trip (bringup)
     inertia.py, mesh_check.py, calibration_template.py, settings.py
   gui/                     # PyQt6 via qtpy
     main_window.py, tabs.py, dialogs.py, widgets.py, viewer.py, render.py

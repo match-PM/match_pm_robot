@@ -32,6 +32,15 @@ class FileCopy:
 
 
 @dataclass
+class FileMove:
+    src: Path
+    dst: Path
+
+    def describe(self) -> str:
+        return f"move  {self.src}  ->  {self.dst}"
+
+
+@dataclass
 class TextEdit:
     path: Path
     summary: str
@@ -58,14 +67,15 @@ class ChangeSet:
     copies: list[FileCopy] = field(default_factory=list)
     edits: list[TextEdit] = field(default_factory=list)
     new_files: list[NewFile] = field(default_factory=list)
+    moves: list[FileMove] = field(default_factory=list)
     warnings: list[str] = field(default_factory=list)
     notes: list[str] = field(default_factory=list)
     real_hw_bringup_missing: bool = False
 
     # ------------------------------------------------------------------ views
     def describe(self) -> list[str]:
-        return ([c.describe() for c in self.copies] + [e.describe() for e in self.edits]
-                + [n.describe() for n in self.new_files])
+        return ([c.describe() for c in self.copies] + [m.describe() for m in self.moves]
+                + [e.describe() for e in self.edits] + [n.describe() for n in self.new_files])
 
     def virtual_files(self) -> dict[Path, FileCopy]:
         """Destination path -> copy, used to render meshes that are not copied yet."""
@@ -94,6 +104,11 @@ class ChangeSet:
         for new in self.new_files:
             if new.path.exists() and not new.skip_if_exists:
                 raise ChangeSetError(f"'{new.path}' already exists")
+        for move in self.moves:
+            if not move.src.is_file():
+                raise ChangeSetError(f"'{move.src}' does not exist")
+            if move.dst.exists():
+                raise ChangeSetError(f"'{move.dst}' already exists")
         return texts, warnings
 
     def preview_texts(self) -> dict[Path, str]:
@@ -120,6 +135,10 @@ class ChangeSet:
                 backups[key] = path.read_bytes() if path.exists() else None
 
         try:
+            for move in self.moves:
+                remember(move.src)
+                remember(move.dst)
+                move.src.rename(move.dst)
             for copy in self.copies:
                 remember(copy.dst)
                 copy.dst.parent.mkdir(parents=True, exist_ok=True)
@@ -152,7 +171,7 @@ class ChangeSet:
                         path.write_bytes(content)
                 except OSError:
                     pass
-            raise ChangeSetError(f"Import failed and was rolled back: {exc}") from exc
+            raise ChangeSetError(f"The change failed and was rolled back: {exc}") from exc
         return warnings
 
 

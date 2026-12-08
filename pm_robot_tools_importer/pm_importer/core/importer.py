@@ -146,7 +146,7 @@ class ComponentImporter:
         if self.repo.real_hw_bringup is None:
             cs.real_hw_bringup_missing = True
             cs.warnings.append("No real-hardware bringup file is configured: only the bringup file of the "
-                               "repository is updated. The robot will not list the new component until its "
+                               "repository is updated. The robot does not see this change until its "
                                "bringup file is updated as well.")
         cs.notes.append(UNITY_NOTE)
         return cs

@@ -10,6 +10,7 @@ from qtpy import QtCore, QtGui, QtWidgets
 
 from ..core import components as C
 from ..core.catalog import Catalog, Item
+from ..core.renamer import RenameTarget
 from ..core.repo import RepoPaths
 from ..core.scene import SceneBuilder
 from . import dialogs as D
@@ -34,6 +35,7 @@ class Mode:
     view: C.ViewSpec
     select: Callable[[Item, Item | None], Callable[[dict], None]]
     actions: list[tuple[str, Callable[[], None], bool]]  # (label, callback, needs a selected parent)
+    rename: Callable[[Item, Item | None], RenameTarget] | None = None  # what 'Rename selected' renames
 
 
 class CategoryTab(QtWidgets.QWidget):
@@ -75,6 +77,7 @@ class CategoryTab(QtWidgets.QWidget):
         layout.addWidget(splitter)
 
         self._buttons: list[tuple[QtWidgets.QPushButton, bool]] = []
+        self.rename_button: QtWidgets.QPushButton | None = None
         self.mode.currentIndexChanged.connect(lambda _: self.refresh())
         self.tree.currentItemChanged.connect(lambda *_: self._on_selection())
         self._loaded = False
@@ -158,11 +161,20 @@ class CategoryTab(QtWidgets.QWidget):
             button.clicked.connect(lambda _checked=False, cb=callback: cb())
             self.action_box.addWidget(button)
             self._buttons.append((button, needs_parent))
+        self.rename_button = None
+        if mode.rename is not None:
+            self.rename_button = QtWidgets.QPushButton("Rename selected…")
+            self.rename_button.setToolTip("Renames the entry in the config file and in the bringup file(s)")
+            self.rename_button.clicked.connect(lambda _checked=False: self._rename())
+            self.action_box.addWidget(self.rename_button)
 
     def _on_selection(self) -> None:
         parent, child = self._selected()
         for button, needs_parent in self._buttons:
             button.setEnabled(not needs_parent or (parent is not None and parent.in_config))
+        if self.rename_button is not None:
+            selected = child or parent
+            self.rename_button.setEnabled(selected is not None and selected.in_config and selected.name != "empty")
         if parent is None:
             self.details.clear()
             return
@@ -183,6 +195,20 @@ class CategoryTab(QtWidgets.QWidget):
         finally:
             QtWidgets.QApplication.restoreOverrideCursor()
 
+    def _rename(self) -> None:
+        parent, child = self._selected()
+        mode = self.current_mode
+        if parent is None or mode.rename is None:
+            return
+        target = mode.rename(parent, child)
+        dialog = D.RenameDialog(self.ctx.repo, self.ctx.catalog, target, self)
+        if dialog.exec() == QtWidgets.QDialog.DialogCode.Accepted and dialog.new_name:
+            self.ctx.changed()
+            if child is not None:
+                self.refresh(f"{parent.name}/{dialog.new_name}")
+            else:
+                self.refresh(dialog.new_name)
+
     def run_dialog(self, dialog: D.AddDialog, select_parent: str | None = None) -> None:
         if dialog.exec() == QtWidgets.QDialog.DialogCode.Accepted and dialog.created:
             self.ctx.changed()
@@ -196,16 +222,21 @@ class ToolsTab(CategoryTab):
         modes = [Mode("Vacuum tools", lambda: cat().vacuum_tools(), True, C.VACUUM_VIEW,
                       lambda p, c: lambda b: C.select_vacuum(b, p.name, c.name),
                       [("Add vacuum tool…", self._add_vacuum_tool, False),
-                       ("Add tip to selected tool…", self._add_vacuum_tip, True)])]
+                       ("Add tip to selected tool…", self._add_vacuum_tip, True)],
+                      lambda p, c: RenameTarget("vacuum_tip", c.name, parent=p.name) if c
+                      else RenameTarget("vacuum_tool", p.name))]
         for kind, spec in C.GRIPPERS.items():
             modes.append(Mode(spec.label, lambda k=kind: cat().grippers(k), True, spec.view,
                               lambda p, c, k=kind: lambda b: C.select_gripper(b, k, p.name, c.name),
-                              [("Add jaws to selected gripper…", lambda k=kind: self._add_jaw(k), True)]))
+                              [("Add jaws to selected gripper…", lambda k=kind: self._add_jaw(k), True)],
+                              lambda p, c, k=kind: RenameTarget("jaw", c.name, parent=p.name, kind=k) if c
+                              else RenameTarget("gripper", p.name, kind=k)))
         for kind, spec in C.DISPENSERS.items():
             modes.append(Mode(f"Dispense needles ({kind})", lambda k=kind: [
                 i for i in cat().dispenser_tips(k) if i.name != "empty"], False, spec.view,
                 lambda p, c, k=kind: lambda b: C.select_dispenser_tip(b, k, p.name),
-                [("Add dispense needle…", self._add_dispenser_tip, False)]))
+                [("Add dispense needle…", self._add_dispenser_tip, False)],
+                lambda p, c, k=kind: RenameTarget("dispenser_tip", p.name, kind=k)))
         return modes
 
     def _add_vacuum_tool(self):
@@ -235,7 +266,8 @@ class _ChuckTab(CategoryTab):
             spec = C.CHUCKS[kind]
             modes.append(Mode(spec.label + "s", lambda k=kind: self.ctx.catalog.chucks(k), False, spec.view,
                               lambda p, c, k=kind: lambda b: C.select_chuck(b, k, p.name),
-                              [(f"Add {spec.label.lower()}…", lambda k=kind: self._add(k), False)]))
+                              [(f"Add {spec.label.lower()}…", lambda k=kind: self._add(k), False)],
+                              lambda p, c, k=kind: RenameTarget("chuck", p.name, kind=k)))
         return modes
 
     def _add(self, kind: str):
@@ -267,7 +299,8 @@ class MeasurementTab(CategoryTab):
     def build_modes(self) -> list[Mode]:
         return [Mode("Confocal sensor head", lambda: self.ctx.catalog.confocal_heads(), False, C.CONFOCAL_VIEW,
                      lambda p, c: lambda b: C.select_confocal(b, p.name),
-                     [("Add confocal sensor head config…", self._add, False)])]
+                     [("Add confocal sensor head config…", self._add, False)],
+                     lambda p, c: RenameTarget("confocal", p.name))]
 
     def _add(self):
         self.run_dialog(D.AddConfocalDialog(self.ctx.repo, self.ctx.catalog, self))

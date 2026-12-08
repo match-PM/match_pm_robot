@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import html
 from typing import Callable
 
 from qtpy import QtCore, QtWidgets
@@ -11,6 +12,7 @@ from ..core.catalog import Catalog
 from ..core.changeset import ChangeSet, ChangeSetError
 from ..core.importer import (ChuckSpec, ComponentImporter, ConfocalSpec, DispenserTipSpec, ImportValidationError,
                              JawSpec, VacuumTipSpec, VacuumToolSpec, suggested_confocal_name)
+from ..core.renamer import ComponentRenamer, RenameTarget
 from ..core.repo import RepoError, RepoPaths
 from ..core.scene import SceneBuilder
 from ..core.settings import Settings
@@ -21,9 +23,13 @@ Plan = tuple[ChangeSet, C.ViewSpec, Callable[[dict], None]]
 
 
 # ----------------------------------------------------------------- confirm
-def confirm_changeset(parent: QtWidgets.QWidget, cs: ChangeSet) -> bool:
+def _html_warning(text: str) -> str:
+    return "&#9888; " + html.escape(text).replace(chr(10), "<br>&nbsp;&nbsp;&nbsp;")
+
+
+def confirm_changeset(parent: QtWidgets.QWidget, cs: ChangeSet, action: str = "Import") -> bool:
     dialog = QtWidgets.QDialog(parent)
-    dialog.setWindowTitle("Confirm import")
+    dialog.setWindowTitle(f"Confirm {action.lower()}")
     dialog.resize(900, 480)
     layout = QtWidgets.QVBoxLayout(dialog)
     layout.addWidget(QtWidgets.QLabel(f"<b>{cs.title}</b><br>The following changes will be made:"))
@@ -32,12 +38,13 @@ def confirm_changeset(parent: QtWidgets.QWidget, cs: ChangeSet) -> bool:
     text.setLineWrapMode(QtWidgets.QPlainTextEdit.LineWrapMode.NoWrap)
     layout.addWidget(text, 1)
     if cs.warnings:
-        warn = QtWidgets.QLabel("<br>".join(f"&#9888; {w}" for w in cs.warnings))
+        warn = QtWidgets.QLabel("<br>".join(_html_warning(w) for w in cs.warnings))
+        warn.setTextInteractionFlags(QtCore.Qt.TextInteractionFlag.TextSelectableByMouse)
         warn.setWordWrap(True)
         warn.setStyleSheet("color:#b35900")
         layout.addWidget(warn)
     buttons = QtWidgets.QDialogButtonBox()
-    label = "Import without real-HW bringup" if cs.real_hw_bringup_missing else "Import"
+    label = f"{action} without real-HW bringup" if cs.real_hw_bringup_missing else action
     ok = buttons.addButton(label, QtWidgets.QDialogButtonBox.ButtonRole.AcceptRole)
     buttons.addButton(QtWidgets.QDialogButtonBox.StandardButton.Cancel)
     if cs.real_hw_bringup_missing:
@@ -48,19 +55,19 @@ def confirm_changeset(parent: QtWidgets.QWidget, cs: ChangeSet) -> bool:
     return dialog.exec() == QtWidgets.QDialog.DialogCode.Accepted
 
 
-def apply_changeset(parent: QtWidgets.QWidget, cs: ChangeSet) -> bool:
-    if not confirm_changeset(parent, cs):
+def apply_changeset(parent: QtWidgets.QWidget, cs: ChangeSet, action: str = "Import") -> bool:
+    if not confirm_changeset(parent, cs, action):
         return False
     try:
         warnings = cs.apply()
     except ChangeSetError as exc:
-        QtWidgets.QMessageBox.critical(parent, "Import failed", str(exc))
+        QtWidgets.QMessageBox.critical(parent, f"{action} failed", str(exc))
         return False
-    lines = [f"<b>{cs.title}</b> was imported."]
-    lines += [f"&#9888; {w}" for w in warnings]
+    lines = [f"<b>{cs.title}</b>: done."]
+    lines += [_html_warning(w) for w in warnings]
     lines += [f"&#8505; {n}" for n in cs.notes]
     lines.append("Review the changes with git and commit them.")
-    QtWidgets.QMessageBox.information(parent, "Import finished", "<br><br>".join(lines))
+    QtWidgets.QMessageBox.information(parent, f"{action} finished", "<br><br>".join(lines))
     return True
 
 
@@ -449,6 +456,68 @@ class AddConfocalDialog(AddDialog):
 
     def created_name(self) -> str:
         return self.name.text()
+
+
+# ------------------------------------------------------------------- rename
+class RenameDialog(QtWidgets.QDialog):
+    """Asks for the new name, plans the rename and applies it after confirmation."""
+
+    def __init__(self, repo: RepoPaths, catalog: Catalog, target: RenameTarget, parent=None):
+        super().__init__(parent)
+        self.repo, self.catalog, self.target = repo, catalog, target
+        self.new_name: str | None = None
+        where = f" of '{target.parent}'" if target.parent else ""
+        self.setWindowTitle(f"Rename {target.label}")
+        self.resize(520, 0)
+
+        form = QtWidgets.QFormLayout()
+        form.addRow("Current name", QtWidgets.QLabel(f"<b>{html.escape(target.name)}</b>{html.escape(where)}"))
+        self.name = NameEdit()
+        self.name.setText(target.name)
+        self.name.selectAll()
+        form.addRow("New name", self.name)
+        self.rename_cf = None
+        if target.has_calibration_file:
+            self.rename_cf = QtWidgets.QCheckBox(f"Also rename the calibration file CF_{target.name}.json")
+            self.rename_cf.setChecked(True)
+            self.rename_cf.setToolTip("Only done if the entry uses CF_<name>.json and no other entry shares it")
+            form.addRow("", self.rename_cf)
+        info = QtWidgets.QLabel(
+            "The entry is renamed in its config file and in the bringup file(s). "
+            "Other places that still mention the old name are listed before anything is changed.")
+        info.setWordWrap(True)
+        info.setStyleSheet("color:#555")
+
+        buttons = QtWidgets.QDialogButtonBox()
+        self.ok = buttons.addButton("Rename…", QtWidgets.QDialogButtonBox.ButtonRole.AcceptRole)
+        buttons.addButton(QtWidgets.QDialogButtonBox.StandardButton.Cancel)
+        buttons.accepted.connect(self._apply)
+        buttons.rejected.connect(self.reject)
+        self.name.textChanged.connect(self._update_ok)
+        self._update_ok()
+
+        layout = QtWidgets.QVBoxLayout(self)
+        layout.addLayout(form)
+        layout.addWidget(info)
+        layout.addWidget(buttons)
+
+    def _update_ok(self) -> None:
+        self.ok.setEnabled(self.name.is_valid() and self.name.text() != self.target.name)
+
+    def _apply(self) -> None:
+        new = self.name.text()
+        QtWidgets.QApplication.setOverrideCursor(QtCore.Qt.CursorShape.WaitCursor)
+        try:
+            cs = ComponentRenamer(self.repo, self.catalog).plan_rename(
+                self.target, new, rename_calibration=self.rename_cf is None or self.rename_cf.isChecked())
+        except (ImportValidationError, ChangeSetError) as exc:
+            QtWidgets.QApplication.restoreOverrideCursor()
+            QtWidgets.QMessageBox.warning(self, "Cannot rename", str(exc))
+            return
+        QtWidgets.QApplication.restoreOverrideCursor()
+        if apply_changeset(self, cs, "Rename"):
+            self.new_name = new
+            self.accept()
 
 
 # ----------------------------------------------------------------- settings
