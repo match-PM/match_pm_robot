@@ -10,6 +10,7 @@ find_package(ament_cmake REQUIRED)
 find_package(rosidl_default_generators REQUIRED)
 find_package(geometry_msgs REQUIRED)
 find_package(builtin_interfaces REQUIRED)
+find_package(action_msgs REQUIRED)
 
 
 if(BUILD_TESTING)
@@ -71,6 +72,7 @@ rosidl_generate_interfaces(
   "srv/GripperGetAccel.srv"
   "srv/GripperGetForces.srv"
   "srv/GripperGetPosition.srv"
+  "srv/GripperIsReferenced.srv"
   "srv/SetUvSliderXPositions.srv"
   "srv/Gripper2JawSetPosition.srv"
   "srv/DispenseTestPoints.srv"
@@ -86,7 +88,10 @@ rosidl_generate_interfaces(
   "srv/GetSimRobotState.srv"
   "srv/SetSimRobotState.srv"
   "srv/RestartSimulation.srv"
-  DEPENDENCIES geometry_msgs builtin_interfaces
+  "action/GripperFindClosedPosition.action"
+  "action/GripperForceClose.action"
+
+  DEPENDENCIES geometry_msgs builtin_interfaces action_msgs
 )
 
 ament_export_dependencies(rosidl_default_runtime)

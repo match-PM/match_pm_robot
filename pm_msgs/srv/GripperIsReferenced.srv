@@ -1,0 +1,6 @@
+# SmarAct gripper: is a closed (reference) position known?
+---
+bool is_referenced
+bool from_history   # true: loaded from the history file at startup, not found in this session
+bool success
+string message

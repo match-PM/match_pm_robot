@@ -1,9 +1,8 @@
-float64 target
-float64 max_fx
-float64 step_size
+# SmarAct gripper: move stepwise to target, stop early when |fx| > max_fx
+float64 target_um     # relative to the closed (reference) position
+float64 max_fx 500.0       # force threshold, same unit as GripperGetForces.fx; (0, 5000]
+float64 step_size_um 50.0  # max step size between force checks, in um; (0, 50]
 ---
-bool completed
+bool completed        # true: target reached, false: stopped by force limit
 bool success
-string error
-
-# This is for the smaract gripper
+string message

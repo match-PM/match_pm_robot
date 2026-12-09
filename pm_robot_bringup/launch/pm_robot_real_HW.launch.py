@@ -352,6 +352,28 @@ def generate_launch_description():
         ],
     )
 
+    # Mirrors the SmarAct gripper position (written by the pm_smaract_gripper node) into /joint_states
+    pm_parallel_gripper_jaw_controller_launch = Node(
+        package='controller_manager',
+        executable='spawner',
+        arguments=[
+            "pm_parallel_gripper_jaw_controller",
+            "--controller-manager",
+            "/controller_manager",
+        ],
+    )
+
+    # SmarAct piezo gripper driver (actions/services under /SmarAct_Gripper). It also writes the
+    # jaw position to pm_parallel_gripper_jaw_controller. Only started for SmarAct_Piezo tools.
+    # require_reference=false: reuse the last closed position after restarting the launch, so a
+    # gripped component does not have to be released for FindClosedPosition.
+    smaract_gripper_node = IncludeLaunchDescription(
+        PythonLaunchDescriptionSource(
+            PathJoinSubstitution([FindPackageShare("pm_smaract_gripper"), "launch", "gripper.launch.py"])
+        ),
+        launch_arguments={"require_reference": "false"}.items(),
+    )
+
     launch_gonio_left_controller = IncludeLaunchDescription(
         PythonLaunchDescriptionSource(
             [
@@ -518,6 +540,11 @@ def generate_launch_description():
         
     if pm_robot_config.tool._gripper_2_jaw.get_activate_status():
         ld.add_action(pm_parallel_gripper_2_jaws_controller_launch)
+
+    if pm_robot_config.tool._gripper_1_jaw.get_activate_status():
+        ld.add_action(pm_parallel_gripper_jaw_controller_launch)
+        if 'SmarAct_Piezo' in pm_robot_config.tool._gripper_1_jaw.get_current_tool():
+            ld.add_action(smaract_gripper_node)
 
     #ld.add_action(primitive_skills_node)
     ld.add_action(pm_lights_controller_spawner)

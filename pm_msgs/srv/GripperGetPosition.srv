@@ -1,3 +1,5 @@
+# SmarAct gripper: position relative to the closed (reference) position
 ---
-float32 position
+float32 position_um
 bool success
+string message

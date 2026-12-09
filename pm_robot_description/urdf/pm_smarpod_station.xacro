@@ -34,6 +34,11 @@
          the component is the Unity simulation of the SmarPod instead of the device. -->
     <xacro:if value="${launch_mode == 'real_HW'}">
       <xacro:include filename="$(find smaract_hexapod_description)/urdf/ros2_control.xacro" />
+      <!-- The value of the startup pivot has been manually calibrated. It is the difference from the
+           hexapod internal model to the kinematic model we created. We measured the top surface with
+           the laser to make sure the pivot is at a certain point below the top surface.
+           Set as pm_smparpod_station.startup_pivot in the bringup config (real HW: 0.0 0.0 -0.003372;
+           earlier values 0.0 0.0 -0.003812 and 0.0 0.0 -0.005282). Defaults to 0 0 0 if missing. -->
       <xacro:smaract_hexapod_ros2_control_sim_hw launch_mode="${launch_mode}" hardware="${hardware}"
         startup_pivot="${current_pm_robot_bringup_config['pm_smparpod_station'].get('startup_pivot', '0 0 0')}" />
     </xacro:if>

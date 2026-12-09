@@ -1,3 +1,4 @@
-float64 target_velocity
+float64 target_velocity # in um/s for the SmarAct gripper
 ---
 bool success
+string message

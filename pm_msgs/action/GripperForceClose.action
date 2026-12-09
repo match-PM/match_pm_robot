@@ -1,0 +1,14 @@
+# SmarAct gripper: close stepwise towards the closed position (0 um) until
+# |fx| > max_fx, e.g. to grip a component. Does NOT change the reference.
+# Requires a found closed position. Cancelable.
+float64 max_fx 500.0          # force threshold, same unit as GripperGetForces.fx; (0, 5000]
+float64 step_size_um 50.0     # max step size between force checks, in um; (0, 50]
+---
+bool success           # true only if the force limit was reached (component gripped)
+string message
+bool force_reached
+float64 position_um    # final position relative to the closed position
+float64 fx             # force at the end
+---
+float64 position_um
+float64 fx

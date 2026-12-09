@@ -6,6 +6,7 @@ from rclpy.node import Node
 
 from pm_msgs.srv import GripperGetPosition, GripperGetVel, GripperMove, GripperMoveRel, GripperSetVel
 
+# THIS MAY BE OKAY TO DELETE
 
 class GripperServiceClient(Node):
     def __init__(self, service_namespace: str):
@@ -36,21 +37,21 @@ class GripperServiceClient(Node):
 
     def move(self, target_position: float):
         request = GripperMove.Request()
-        request.target_position = float(target_position)
+        request.target_position_um = float(target_position)
         response = self._call(self._move_client, request)
-        print(f'success={response.success} error_msg={response.error_msg}')
+        print(f'success={response.success} message={response.message}')
         return 0 if response.success else 1
 
     def move_rel(self, offset: float):
         request = GripperMoveRel.Request()
-        request.offset = float(offset)
+        request.offset_um = float(offset)
         response = self._call(self._move_rel_client, request)
-        print(f'success={response.success} error_msg={response.error_msg}')
+        print(f'success={response.success} message={response.message}')
         return 0 if response.success else 1
 
     def get_position(self):
         response = self._call(self._get_position_client, GripperGetPosition.Request())
-        print(f'success={response.success} position={response.position}')
+        print(f'success={response.success} position_um={response.position_um}')
         return 0 if response.success else 1
 
     def set_vel(self, target_velocity: float):

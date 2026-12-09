@@ -1,4 +1,5 @@
-float64 target_position
+# SmarAct gripper: absolute move, relative to the closed (reference) position
+float64 target_position_um
 ---
-string error_msg
 bool success
+string message

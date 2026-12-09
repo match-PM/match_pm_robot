@@ -1,3 +1,4 @@
-float64 target_acceleration
+float64 target_acceleration # in um/s^2 for the SmarAct gripper
 ---
 bool success
+string message

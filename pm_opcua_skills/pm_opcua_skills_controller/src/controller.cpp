@@ -35,6 +35,23 @@ class Controller : public rclcpp::Node
     // xyz_joint_client;
 
     // rclcpp_action::Client<control_msgs::action::FollowJointTrajectory>::SharedPtr t_joint_client;
+    std::string test_g_code = R"(;
+    G10 X50.87 Y0.0 Z0.0 FX10.0 FY0.0 FZ0.0 G20
+            X76.87 Y0.0 Z0.0 FX3.0 FY0.0 FZ0.0 MT8666.666666666666 TF666.6666666666666 G10
+                X86.12 Y0.0 Z0.0 FX10.0 FY0.0 FZ0.0 G20
+                    X112.12 Y0.0 Z0.0 FX3.0 FY0.0 FZ0.0 MT8666.666666666666 TF666.6666666666666 G10
+                        X112.12 Y9.0 Z0.0 FX0.0 FY10.0 FZ0.0 G20 X112.12 Y -
+        9.0 Z0.0 FX0.0 FY - 3.0 FZ0.0 MT6000.0 TF333.3333333333333 G10 X86.12 Y - 9.0 Z0.0 FX -
+        10.0 FY0.0 FZ0.0 G20 X86.12 Y9.0 Z0.0 FX0.0 FY3.0 FZ0.0 MT6000.0 TF333.3333333333333 G10
+            X76.87 Y9.0 Z0.0 FX -
+        10.0 FY0.0 FZ0.0 G20 X76.87 Y - 9.0 Z0.0 FX0.0 FY -
+        3.0 FZ0.0 MT6000.0 TF333.3333333333333 G10 X50.870000000000005 Y - 9.0 Z0.0 FX -
+        10.0 FY0.0 FZ0.0 G20
+            X50.870000000000005 Y9.0 Z0.0 FX0.0 FY3.0 FZ0.0 MT6000.0 TF333.3333333333333 G10
+                X50.870000000000005 Y9.0 Z -
+        5.0 FX0.0 FY0.0 FZ -
+        10.0
+        )";
 
     void laser_line_scan_callback(
         const LaserLineScan::Request::SharedPtr request, LaserLineScan::Response::SharedPtr response
@@ -56,7 +73,8 @@ class Controller : public rclcpp::Node
         const auto result = m_laser_client.get_robot().skills->laser_line_scan(
             static_cast<unsigned int>(request->interval),
             static_cast<unsigned int>(request->length_um),
-            opcua_server_address_, m_scan_timeout_ms
+            opcua_server_address_,
+            m_scan_timeout_ms
         );
         response->success = result.success;
         response->distances = result.distances;
@@ -115,7 +133,8 @@ class Controller : public rclcpp::Node
                 const LaserLineScan::Request::SharedPtr request,
                 LaserLineScan::Response::SharedPtr response
             ) { laser_line_scan_callback(request, response); },
-            rmw_qos_profile_services_default, m_laser_group
+            rmw_qos_profile_services_default,
+            m_laser_group
         );
 
         // m_force_sensing_move_service = create_service<ForceSensingMove>(

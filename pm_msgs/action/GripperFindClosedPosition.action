@@ -1,0 +1,9 @@
+# SmarAct gripper: open a bit (default 200 um), re-zero the force bias, then close until the
+# force limit is reached and store that
+# position as the closed (zero) reference position. Cancelable.
+---
+bool success
+string message
+---
+float64 position_um   # current position (relative to the previous reference)
+float64 fx            # current force
