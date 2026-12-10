@@ -29,6 +29,7 @@
 #include "pm_moveit_interfaces/srv/move_to_frame.hpp"
 #include "pm_moveit_interfaces/srv/align_gonio.hpp"
 #include "pm_msgs/srv/empty_with_success.hpp"
+#include "controller_manager_msgs/srv/list_controllers.hpp"
 #include <yaml-cpp/yaml.h>
 
 #include "sensor_msgs/msg/joint_state.hpp"
@@ -170,6 +171,7 @@ std::mutex global_joint_state_mutex;
 std::shared_ptr<rclcpp::Publisher<trajectory_msgs::msg::JointTrajectory>> xyz_trajectory_publisher;
 std::shared_ptr<rclcpp::Publisher<trajectory_msgs::msg::JointTrajectory>> t_trajectory_publisher;
 std::shared_ptr<rclcpp::Publisher<trajectory_msgs::msg::JointTrajectory>> smarpod_trajectory_publisher;
+rclcpp::Client<controller_manager_msgs::srv::ListControllers>::SharedPtr list_controllers_client;
 std::shared_ptr<rclcpp::Publisher<trajectory_msgs::msg::JointTrajectory>> gonio_right_trajectory_publisher;
 std::shared_ptr<rclcpp::Publisher<trajectory_msgs::msg::JointTrajectory>> gonio_left_trajectory_publisher;
 
@@ -1735,6 +1737,52 @@ std::tuple<bool, std::vector<std::string>, std::vector<double>, std::string> ali
   return std::make_tuple(wait_success, joint_names, target_joint_values, msg);
 }
 
+// Returns true if the SmarPod virtual pivot trajectory controller is active.
+// If the controller state cannot be read, a warning is logged and false is returned.
+bool smarpod_virtual_controller_active()
+{
+  const std::string virtual_controller = "smaract_hexapod_virtual_controller";
+  if (!list_controllers_client || !list_controllers_client->wait_for_service(std::chrono::seconds(1)))
+  {
+    RCLCPP_WARN(rclcpp::get_logger("pm_moveit"),
+                "Could not check SmarPod controller state: /controller_manager/list_controllers unavailable.");
+    return false;
+  }
+  auto future = list_controllers_client->async_send_request(
+      std::make_shared<controller_manager_msgs::srv::ListControllers::Request>());
+  if (future.wait_for(std::chrono::seconds(3)) != std::future_status::ready)
+  {
+    RCLCPP_WARN(rclcpp::get_logger("pm_moveit"),
+                "Could not check SmarPod controller state: list_controllers timed out.");
+    return false;
+  }
+  for (const auto &controller : future.get()->controller)
+  {
+    if (controller.name == virtual_controller && controller.state == "active")
+    {
+      return true;
+    }
+  }
+  return false;
+}
+
+// Returns an error message if a SmarPod movement must be rejected because the virtual
+// pivot controller is active (the hardware ignores SP_*_Joint commands in that mode).
+// Returns an empty string if the movement may proceed.
+std::string smarpod_virtual_mode_error(const std::string &action)
+{
+  if (!smarpod_virtual_controller_active())
+  {
+    return "";
+  }
+  std::string message =
+      "Cannot " + action + ": the virtual pivot controller (smaract_hexapod_virtual_controller) is active. "
+      "In this mode the hardware ignores commands on the SP_*_Joint axes. Deactivate it first with "
+      "/pm_robot_primitive_skills/reset_smarpod_virtual_controller, then try again.";
+  RCLCPP_ERROR(rclcpp::get_logger("pm_moveit"), "%s", message.c_str());
+  return message;
+}
+
 std::tuple<bool, std::vector<std::string>, std::vector<double>, std::string> align_smarpod(const std::shared_ptr<pm_moveit_interfaces::srv::AlignGonio::Request> request)
 {
   init_time = std::chrono::high_resolution_clock::now();
@@ -1959,6 +2007,15 @@ void move_laser_relative(const std::shared_ptr<pm_moveit_interfaces::srv::MoveRe
 void move_smarpod_relative(const std::shared_ptr<pm_moveit_interfaces::srv::MoveRelative::Request> request,
                            std::shared_ptr<pm_moveit_interfaces::srv::MoveRelative::Response> response)
 {
+  if (request->execute_movement)
+  {
+    if (auto error = smarpod_virtual_mode_error("move SmarPod relative"); !error.empty())
+    {
+      response->success = false;
+      response->message = error;
+      return;
+    }
+  }
 
   auto [success, joint_names, joint_values, msg] = move_group_relative("smarpod_endeffector",
                                                                        smarpod_move_group,
@@ -2017,6 +2074,15 @@ void move_cam_one_to_pose(const std::shared_ptr<pm_moveit_interfaces::srv::MoveT
 void move_smarpod_to_pose(const std::shared_ptr<pm_moveit_interfaces::srv::MoveToPose::Request> request,
                           std::shared_ptr<pm_moveit_interfaces::srv::MoveToPose::Response> response)
 {
+  if (request->execute_movement)
+  {
+    if (auto error = smarpod_virtual_mode_error("move SmarPod to pose"); !error.empty())
+    {
+      response->success = false;
+      response->message = error;
+      return;
+    }
+  }
 
   auto [success, joint_names, joint_values, msg] = move_group_to_pose("smarpod_endeffector",
                                                                       smarpod_move_group,
@@ -2116,6 +2182,15 @@ void move_cam_one_to_frame(const std::shared_ptr<pm_moveit_interfaces::srv::Move
 void move_smarpod_to_frame(const std::shared_ptr<pm_moveit_interfaces::srv::MoveToFrame::Request> request,
                            std::shared_ptr<pm_moveit_interfaces::srv::MoveToFrame::Response> response)
 {
+  if (request->execute_movement)
+  {
+    if (auto error = smarpod_virtual_mode_error("move SmarPod to frame"); !error.empty())
+    {
+      response->success = false;
+      response->message = error;
+      return;
+    }
+  }
 
   auto [success, joint_names, joint_values, target_pose, msg] = move_group_to_frame("smarpod_endeffector",
                                                                                     smarpod_move_group,
@@ -2265,6 +2340,15 @@ void align_gonio_left(const std::shared_ptr<pm_moveit_interfaces::srv::AlignGoni
 void align_smarpod_srv_cb(const std::shared_ptr<pm_moveit_interfaces::srv::AlignGonio::Request> request,
                           std::shared_ptr<pm_moveit_interfaces::srv::AlignGonio::Response> response)
 {
+  if (request->execute_movement)
+  {
+    if (auto error = smarpod_virtual_mode_error("align SmarPod"); !error.empty())
+    {
+      response->success = false;
+      response->message = error;
+      return;
+    }
+  }
 
   auto [success, joint_names, joint_values, msg] = align_smarpod(request);
 
@@ -2329,6 +2413,14 @@ void reset_smarpod(const std::shared_ptr<pm_msgs::srv::EmptyWithSuccess::Request
   {
     RCLCPP_ERROR(rclcpp::get_logger("pm_moveit"), "Smarpod move group is not initialized!");
     response->success = false;
+    response->message = "Smarpod move group is not initialized";
+    return;
+  }
+
+  if (auto error = smarpod_virtual_mode_error("reset SmarPod"); !error.empty())
+  {
+    response->success = false;
+    response->message = error;
     return;
   }
 
@@ -2349,6 +2441,7 @@ void reset_smarpod(const std::shared_ptr<pm_msgs::srv::EmptyWithSuccess::Request
   wait_success = wait_for_movement_to_finish(joint_names, target_joint_values, lateral_tolerance_fine, angular_tolerance_fine);
 
   response->success = wait_success;
+  response->message = wait_success ? "SmarPod reset to zero" : "SmarPod did not reach the zero pose";
   return;
 }
 
@@ -2499,6 +2592,8 @@ int main(int argc, char **argv)
     align_smarpod_srv = pm_moveit_server_node->create_service<pm_moveit_interfaces::srv::AlignGonio>("pm_moveit_server/align_smarpod", std::bind(&align_smarpod_srv_cb, std::placeholders::_1, std::placeholders::_2), rmw_qos_profile_services_default, callback_group_me);
     reset_smarpod_srv = pm_moveit_server_node->create_service<pm_msgs::srv::EmptyWithSuccess>("pm_moveit_server/reset_smarpod", std::bind(&reset_smarpod, std::placeholders::_1, std::placeholders::_2), rmw_qos_profile_services_default, callback_group_me);
     smarpod_trajectory_publisher = pm_moveit_server_node->create_publisher<trajectory_msgs::msg::JointTrajectory>("/smaract_hexapod_controller/joint_trajectory", 10);
+    list_controllers_client = pm_moveit_server_node->create_client<controller_manager_msgs::srv::ListControllers>(
+        "/controller_manager/list_controllers", rmw_qos_profile_services_default, callback_group_re);
   }
 
   auto align_gonio_right_srv = pm_moveit_server_node->create_service<pm_moveit_interfaces::srv::AlignGonio>("pm_moveit_server/align_gonio_right", std::bind(&align_gonio_right, std::placeholders::_1, std::placeholders::_2), rmw_qos_profile_services_default, callback_group_me);
