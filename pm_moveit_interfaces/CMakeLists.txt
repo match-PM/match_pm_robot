@@ -33,6 +33,7 @@ rosidl_generate_interfaces(${PROJECT_NAME}
   "srv/MoveToPose.srv"
   "srv/AlignGonio.srv"
   "srv/GetGonioSolution.srv"
+  "srv/MoveToFrameOrientationOptimized.srv"
   DEPENDENCIES geometry_msgs # Add packages that above messages depend on
 )
 

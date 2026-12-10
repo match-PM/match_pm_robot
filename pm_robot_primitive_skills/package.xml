@@ -14,6 +14,12 @@
   <depend>pm_msgs</depend>
   <depend>pm_robot_modules</depend>
   <depend>python3-yaml</depend>
+  <depend>python3-numpy</depend>
+  <depend>pm_moveit_interfaces</depend>
+  <depend>geometry_msgs</depend>
+  <depend>sensor_msgs</depend>
+  <depend>std_msgs</depend>
+  <depend>urdfdom_py</depend>
 
   <test_depend>ament_copyright</test_depend>
   <test_depend>ament_flake8</test_depend>

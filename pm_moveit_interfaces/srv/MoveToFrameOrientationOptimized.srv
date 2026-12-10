@@ -1,0 +1,25 @@
+# Move the tool so that endeffector_frame reaches target_frame (plus the optional translation)
+# exactly in position, and as close as possible in orientation using the T axis only.
+# The remaining orientation error (tilt the 4-axis tool cannot produce) is reported.
+# The existing move_tool_to_frame is unchanged and still requires an exactly reachable pose.
+
+# Frame to align; "use_default_frame" means the tool TCP (PM_Robot_Tool_TCP).
+string endeffector_frame_override "use_default_frame"
+string target_frame
+# Offset in target_frame coordinates (m), same as move_tool_to_frame: z = 0.001 places the
+# endeffector frame 1 mm along the target frame's z axis.
+geometry_msgs/Vector3 translation
+bool execute_movement false
+# Reject the move if the remaining orientation error is larger (degrees). Negative: no limit.
+float64 max_residual_deg -1.0
+---
+bool success
+string message
+string[] joint_names
+float32[] joint_values
+# World pose of the endeffector frame that was sent to move_tool_to_pose.
+geometry_msgs/Pose calculated_endeffector_pose
+# Rotation applied about the T axis (degrees).
+float64 t_rotation_deg
+# Orientation error that remains because the tool cannot tilt (degrees).
+float64 residual_deg

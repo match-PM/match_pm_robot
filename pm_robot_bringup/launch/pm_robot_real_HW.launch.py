@@ -480,6 +480,14 @@ def generate_launch_description():
         emulate_tty=True,
     )
 
+    tool_orientation_optimizer_node = Node(
+        package="pm_robot_primitive_skills",
+        executable="tool_orientation_optimizer",
+        name="pm_tool_orientation_optimizer",
+        parameters=[{"use_sim_time": sim_time}],
+        emulate_tty=True,
+    )
+
     adhesive_displayer = Node(
         package="pm_adhesive_displayer",
         executable="pm_adhesive_displayer",
@@ -555,6 +563,7 @@ def generate_launch_description():
     ld.add_action(pm_sensor_controller)
     ld.add_action(pm_opcua_skills_controller)
     ld.add_action(primitive_skills_node)
+    ld.add_action(tool_orientation_optimizer_node)
     ld.add_action(adhesive_displayer)
     ld.add_action(confocal_sensors_launch)
     ld.add_action(robot_snapshot_node)
